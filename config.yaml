@@ -1,0 +1,31 @@
+threshold: null               # null = filtre yok, tüm tahminler listelenir (ör. 0.70 yazılırsa altı gizlenir)
+min_similar_odds_sample: 200
+odds_window: 0.03
+leagues:                       # başlangıç için veri kalitesi yüksek ligler
+  - Süper Lig
+  - Premier League
+  - Championship
+  - La Liga
+  - Serie A
+  - Bundesliga
+  - Ligue 1
+  - Eredivisie
+  - Primeira Liga
+markets: [MS, CS, KG, O15, O25, O35]
+run_time: "12:00"              # Europe/Istanbul (GitHub Actions: 09:00 UTC)
+timezone: Europe/Istanbul
+sort_by: probability           # probability | value
+
+# --- teknik ayarlar (genelde değiştirmeye gerek yok) ---
+history_seasons: 10            # geçmiş sezon sayısı (benzer-oran örneklemi için 10; Dixon-Coles sadece son ~2.5 yılı kullanır)
+half_life_days: 180            # Dixon-Coles zaman ağırlığı yarı ömrü
+train_window_days: 900         # Dixon-Coles eğitim penceresi
+html_report: true
+site_url: "https://oguzhanyilmazz22.github.io/piccolobet/"
+
+whatsapp:                      # sabah raporu WhatsApp'a (CallMeBot, .env'de WHATSAPP_PHONE + CALLMEBOT_APIKEY)
+  enabled: true
+  top_n: 10                    # mesajdaki "en olası" listesi uzunluğu
+  oneri_min_prob: 0.80         # öneri listesi için en düşük olasılık
+  oneri_max: 5                 # en fazla kaç öneri
+  oneri_exclude_low_agreement: true   # üç model ayrışıyorsa (uyum düşük) öneriye alma

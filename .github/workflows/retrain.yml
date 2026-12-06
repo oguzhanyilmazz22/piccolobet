@@ -1,0 +1,37 @@
+name: Haftalık yeniden eğitim
+
+on:
+  schedule:
+    - cron: "0 2 * * 1"   # Pazartesi 05:00 İstanbul
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: futbol-ajan
+  cancel-in-progress: false
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { TZ: Europe/Istanbul }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.9", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: python -m src.fetch.history
+      - run: python -m src.backtest.run_backtest
+      - run: python -m src.backtest.specials_backtest
+      - run: python -m pytest -q tests
+      - name: Kaydet
+        run: |
+          python -m src.maintenance compact
+          git config user.name "futbol-ajan"
+          git config user.email "futbol-ajan@users.noreply.github.com"
+          git add -A data/models data/db.sqlite reports/backtest
+          git commit -m "Haftalık model güncellemesi $(date +%F)" || echo "değişiklik yok"
+          git pull --rebase -X ours || true
+          git push
