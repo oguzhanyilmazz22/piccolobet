@@ -26,6 +26,7 @@ COUNTRY = {"Süper Lig": "TR", "Premier League": "ENG", "Championship": "ENG", "
            "Serie A": "IT", "Bundesliga": "DE", "Ligue 1": "FR", "Eredivisie": "NL", "Primeira Liga": "PT"}
 # Ek marketler (çizgili): Nesine MTID -> kod. Seçenek adı "Alt 9.5" / "Üst 9.5"
 SPECIAL_MTIDS = {216: "CRN", 155: "GOL"}   # 216 = toplam korner A/Ü, 155 = 4.5/5.5/6.5 gol A/Ü
+HTFT_ORDER = ["1/1", "1/X", "1/2", "X/1", "X/X", "X/2", "2/1", "2/X", "2/2"]
 # Maç skoru (MTID 777): N sırası -> skor (bülten verisiyle doğrulandı)
 SCORE_ORDER = [(1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2), (4, 0), (4, 1), (4, 2), (4, 3), (5, 0), (5, 1),
                (0, 0), (1, 1), (2, 2), (3, 3), (0, 1), (0, 2), (1, 2), (0, 3), (1, 3), (2, 3), (0, 4), (1, 4),
@@ -89,6 +90,13 @@ def parse_bulletin(js: dict, day: str | None = None) -> tuple[pd.DataFrame, pd.D
                    "time": ko.strftime("%H:%M"), "kickoff_utc": datetime.utcfromtimestamp(e["ESD"] / 1000).isoformat(),
                    "home": e["HN"], "away": e["AN"], "home_fd": home, "away_fd": away, "status": "NS"})
         for m in e.get("MA", []):
+            if m.get("MTID") == 5:     # İY/MS, standart sıra (bültenle doğrulandı)
+                for o in m.get("OCA", []):
+                    n = o.get("N", 0)
+                    if 1 <= n <= 9 and o.get("O") and float(o["O"]) > 1.01:
+                        od.append({"fixture_id": fid, "taken_at": now, "source": "nesine", "market": "IYMS",
+                                   "outcome": HTFT_ORDER[n - 1], "odds": float(o["O"])})
+                continue
             if m.get("MTID") == 801:   # hangi yarıda KG: N3 = her iki yarıda KG Var (bültenle doğrulandı)
                 for o in m.get("OCA", []):
                     if o.get("N") == 3 and o.get("O") and float(o["O"]) > 1.01:

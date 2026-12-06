@@ -5,7 +5,7 @@ maçlardan toplam oranı >= 1.50 olan 1–3 maçlık kupon kurulur (tutma olası
 Kasanın tamamı yatırılır; kazanılırsa tüm kasa bir sonraki seansa devreder. Kasa sıfırlanırsa 1000 TL ile
 yeniden başlanır ve "sıfırlama" sayılır.
 
-KASA 2 — "Sürpriz sistem kuponu": 6 maç; her maçta 6+ gol (5.5 Üst), skor 1-2, skor 2-1 veya iki yarıda KG
+KASA 2 — "Sürpriz sistem kuponu": 6 maç; her maçta 6+ gol (5.5 Üst), İY/MS 1/2, İY/MS 2/1 veya iki yarıda KG
 Var seçeneklerinden en olası olan. Sistem 3-4-5-6 (20+15+6+1 = 42 kombinasyon), kombinasyon başına sabit birim.
 """
 from __future__ import annotations
@@ -122,7 +122,7 @@ def build_kasa2(day: str, now_min: int) -> dict | None:
     eng = engine()
     s = pd.read_sql("""SELECT s.fixture_id, f.time, s.home, s.away, s.league, s.kind AS market, s.selection AS outcome, s.prob, s.odds
                        FROM special_predictions s JOIN fixtures f USING(fixture_id) WHERE s.run_date=:d AND s.odds IS NOT NULL
-                       AND ((s.kind='GOL6' AND s.selection='Üst 5.5') OR (s.kind='SKOR' AND s.selection IN ('1-2','2-1'))
+                       AND ((s.kind='GOL6' AND s.selection='Üst 5.5') OR (s.kind='IYMS' AND s.selection IN ('1/2','2/1'))
                             OR (s.kind='IKIYARI_KG' AND s.selection='Var'))""", eng, params={"d": day})
     s = s[(s["time"].map(_t) > now_min + 5) & (s["odds"] > 1.01)]
     if s["fixture_id"].nunique() < 6:

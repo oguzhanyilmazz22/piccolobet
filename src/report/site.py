@@ -16,7 +16,7 @@ from src.db import engine
 
 SITE = ROOT / "site"
 MK = {"MS": "Maç Sonucu", "CS": "Çifte Şans", "KG": "Karşılıklı Gol", "O15": "1.5 Gol", "O25": "2.5 Gol", "O35": "3.5 Gol",
-      "KORNER": "Toplam Korner", "GOL6": "6+ Gol", "IKIYARI_KG": "İki Yarıda KG"}
+      "KORNER": "Toplam Korner", "GOL6": "6+ Gol", "IKIYARI_KG": "İki Yarıda KG", "IYMS": "İY/MS"}
 E = html.escape
 
 
@@ -188,7 +188,7 @@ def kasa_html(day: str) -> str:
     out = ["<p class='lead'><b>Gerçek para yok.</b> Bot her gün kuponları kendisi kurar ve oynamış gibi yapar; "
            "sonuçlar gerçek maçlardan, oranlar Nesine bülteninden.</p><div class='sum'>"]
     for k, lab, desc in (("seans", "💼 Kasa 1 — Seans kuponu", "toplam oran ≥1.50, 1–3 maç, kasanın tamamı bir sonraki seansa devreder"),
-                         ("sistem", "🎲 Kasa 2 — Sürpriz sistem", "6 maç · 6+ gol / skor 1-2 / 2-1 / iki yarıda KG · sistem 3-4-5-6")):
+                         ("sistem", "🎲 Kasa 2 — Sürpriz sistem", "6 maç · 6+ gol / İY-MS 1/2, 2/1 / iki yarıda KG · sistem 3-4-5-6")):
         x = sm.get(k, {})
         chg = x.get("bank", start) - start
         cls = "pos" if chg >= 0 else "neg"
@@ -204,7 +204,9 @@ def kasa_html(day: str) -> str:
         for l in legs:
             h = K._leg_hit(l)
             rows.append([E(l["time"]), f"<b>{E(l['home'])} – {E(l['away'])}</b><br><small>{E(l['league'])}</small>",
-                         MK.get(l["market"], l["market"]), f"<b>{E(l['outcome'])}</b>", _p(l["prob"]), _o(l["odds"]), _mark(h)])
+                         MK.get(l["market"], l["market"]),
+                         f"<b>{E(l['outcome'].replace('X', '0') if l['market'] == 'IYMS' else l['outcome'])}</b>",
+                         _p(l["prob"]) if l["prob"] >= 0.1 else _p1(l["prob"]), _o(l["odds"]), _mark(h)])
         return _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows)
 
     today = cps[cps["date"] == day]
@@ -275,23 +277,23 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
         return [[E(r.time), _match(r), f"{json.loads(r.extra).get('xg', '—')}", _bar(r.prob, cap=.3), _o(r.odds), _v(r.value),
                  _mark(r.hit, _score(r))] for r in d.head(20).itertuples()] if not d.empty else []
 
-    # Maç skoru: her maç için 5 skorun olasılığı
-    skor_rows = []
-    if not sp.empty and (sp["kind"] == "SKOR").any():
-        for fid, g in sp[sp["kind"] == "SKOR"].groupby("fixture_id"):
+    # İY/MS: her maç için 1/2, 2/1, 1/0, 2/0, 0/0
+    hf_rows = []
+    if not sp.empty and (sp["kind"] == "IYMS").any():
+        for fid, g in sp[sp["kind"] == "IYMS"].groupby("fixture_id"):
             r0 = g.iloc[0]
-            best = g["prob"].max()
             cells = []
-            for sc in ("2-1", "1-2", "2-0", "1-0", "0-0"):
-                x = g[g["selection"] == sc]
+            for k in ("1/2", "2/1", "1/X", "2/X", "X/X"):
+                x = g[g["selection"] == k]
                 if x.empty:
                     cells.append("—"); continue
                 x = x.iloc[0]
-                hit = "" if pd.isna(x["hit"]) else (" <span class='mk hit'>✓</span>" if x["hit"] == 1 else "")
-                b = "<b>" if x["prob"] == best else ""
-                cells.append(f"{b}{_p(x['prob'])}{'</b>' if b else ''}<br><small>@{_o(x['odds'])}</small>{hit}")
-            skor_rows.append((best, [E(r0["time"]), _match(r0)] + cells + [_mark(None) if pd.isna(r0["fthg"]) else f"<b>{_score(r0)}</b>"]))
-        skor_rows = [r for _, r in sorted(skor_rows, key=lambda x: -x[0])]
+                mk = "" if pd.isna(x["hit"]) else (" <span class='mk hit'>✓</span>" if x["hit"] == 1 else "")
+                cells.append(f"{_p1(x['prob'])}<br><small>@{_o(x['odds'])}</small>{mk}")
+            dn = g[g["selection"].isin(["1/2", "2/1"])]["prob"].max()
+            ht_ft = "" if pd.isna(r0["fthg"]) else f"<b>{_score(r0)}</b>"
+            hf_rows.append((dn, [E(r0["time"]), _match(r0)] + cells + [ht_ft or _mark(None)]))
+        hf_rows = [r for _, r in sorted(hf_rows, key=lambda x: -x[0])]
 
     # 5) Tüm maçlar
     all_rows = []
@@ -341,11 +343,12 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
          f"Geçmiş testte her gün en olası 5 maçta gerçekleşen {_p1(six.get('top5'))}, olasılığı ≥%15 olanlarda ~%17. "
          f"Yüksek oranlı, düşük olasılıklı bir bahistir.</p>"
          + _table(["Saat", "Maç", "Beklenen gol", "Olasılık", "Oran (5.5 Üst)", "Değer", "Sonuç"], special_rows("GOL6"))),
-        ("skor", "🎯 Skor",
-         "<p class='lead'>Seçilen maç skorlarının olasılığı (ev–deplasman). Her maçta en olası skor kalın. Tek bir skorun "
-         "tutma olasılığı doğası gereği düşüktür (genelde %5–15); oranlar Nesine maç skoru bülteninden. "
-         "Biten maçta gerçek skor son sütunda, tutan skorun yanında ✓ görünür.</p>"
-         + _table(["Saat", "Maç", "2-1", "1-2", "2-0", "1-0", "0-0", "Skor"], skor_rows)),
+        ("iyms", "🔄 İY/MS",
+         "<p class='lead'>İlk Yarı / Maç Sonu (0 = beraberlik). <b>1/2</b>: ilk yarı ev sahibi önde, maç deplasmanın · <b>2/1</b>: "
+         "ilk yarı deplasman önde, maç ev sahibinin · <b>1/0</b>, <b>2/0</b>: ilk yarı önde olan takım maçı kazanamaz, berabere biter · "
+         "<b>0/0</b>: ilk yarı da maç da berabere. Dönüşler (1/2, 2/1) çok nadirdir: geçmişte maçların ~%2.5–3'ünde oldu; "
+         "en olası %10'luk dilimde ~%4. Liste dönüş olasılığına göre sıralı.</p>"
+         + _table(["Saat", "Maç", "1/2", "2/1", "1/0", "2/0", "0/0", "Skor"], hf_rows)),
         ("tum", "📋 Tüm Maçlar", _table(["Saat", "Maç", "Skor", "Her bahis türünde en olası seçim"], all_rows, "wide")),
         ("kasa", "💰 Sanal Kasa", kasa_html(day)),
         ("dun", "🕘 Dün", yesterday_html(day)),

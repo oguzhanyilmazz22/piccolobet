@@ -56,11 +56,11 @@ def compute(fx: pd.DataFrame, mt: pd.DataFrame, open_o: dict, cur_o: dict, dcs: 
         p6 = float(cal.predict("six", [sp["six"]])[0])
         rows.append({**base, "kind": "GOL6", "selection": "Üst 5.5", "prob": p6, "odds": o6,
                      "extra": json.dumps({"xg": round(sp["lh"] + sp["la"], 2)})})
-        # Maç skorları
-        sko = {**od.get("SKOR", {}), **cu.get("SKOR", {})}
-        for sc_key, praw in sp["scores"].items():
-            rows.append({**base, "kind": "SKOR", "selection": sc_key, "prob": float(cal.predict("score", [praw])[0]),
-                         "odds": sko.get(sc_key), "extra": json.dumps({"xg": round(sp["lh"] + sp["la"], 2)})})
+        # İY/MS (1/2, 2/1, 1/X, 2/X, X/X)
+        hfo = {**od.get("IYMS", {}), **cu.get("IYMS", {})}
+        for k, praw in sp["htft"].items():
+            rows.append({**base, "kind": "IYMS", "selection": k, "prob": float(cal.predict("htft", [praw])[0]),
+                         "odds": hfo.get(k), "extra": json.dumps({"xg": round(sp["lh"] + sp["la"], 2)})})
         # Korner: bültendeki çizgiler (yoksa modelin standart çizgileri)
         if cmu:
             crn = {**od.get("CRN", {}), **cu.get("CRN", {})}
@@ -86,6 +86,12 @@ def settle(selection: str, kind: str, r) -> int | None:
         if pd.isna(r.hthg):
             return None
         return int(r.hthg > 0 and r.htag > 0 and r.fthg - r.hthg > 0 and r.ftag - r.htag > 0)
+    if kind == "IYMS":
+        if pd.isna(r.hthg):
+            return None
+        ht = "1" if r.hthg > r.htag else ("X" if r.hthg == r.htag else "2")
+        ft = "1" if r.fthg > r.ftag else ("X" if r.fthg == r.ftag else "2")
+        return int(f"{ht}/{ft}" == selection)
     if kind == "SKOR":
         a, b = (int(x) for x in selection.split("-"))
         return int(r.fthg == a and r.ftag == b)

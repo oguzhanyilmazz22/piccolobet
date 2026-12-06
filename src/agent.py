@@ -171,7 +171,7 @@ def run(day: str | None = None):
     step("Sanal kasa sonuçları", kasa.settle)
     res = step("Bülten ve oranlar", lambda: fetch_today(day))      # 3) + 4)
     if res is not None and res[0].empty:
-        notes.append("Nesine bülteninde bugün için config'teki liglerden maç bulunamadı.")
+        notes.append("Bültende bugün için henüz başlamamış maç kalmadı ya da maç bulunamadı; liste günün daha önceki verisiyle gösteriliyor.")
     out = step("Tahmin", lambda: predict_day(day, notes))          # 5)
     df, n = out if out is not None else (pd.DataFrame(), 0)
     picks = pd.DataFrame()

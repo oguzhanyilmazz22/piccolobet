@@ -72,3 +72,11 @@ def test_banko_mask():
         {"market": "O15", "prob": 0.90, "p_dc": 0.75, "p_odds": 0.91, "p_sim": 0.90},  # modeller ayrışıyor
     ])
     assert mask(df).tolist() == [True, False, False, False]
+
+
+def test_htft_probs():
+    from src.models.specials import htft_probs
+    p = htft_probs(1.6, 1.1, 0.44)
+    assert abs(sum(p.values()) - 1) < 1e-6 and len(p) == 9
+    assert p["1/1"] > p["2/2"] and p["2/1"] > p["1/2"]   # ev sahibi güçlü: 2/1 dönüşü 1/2'den olası
+    assert p["X/X"] > p["1/X"] > p["1/2"]

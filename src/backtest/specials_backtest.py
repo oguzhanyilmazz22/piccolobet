@@ -16,7 +16,8 @@ from src.fetch.history import load_matches
 from src.models.odds_implied import implied_lambdas
 from src.models.poisson import DixonColes
 from src.models.specials import (CORNER_LINES, SCORES, SpecialsCalibrator, corner_long, first_half_share,
-                                 fit_corner_model, raw_specials, score_key, score_long)
+                                 fit_corner_model, raw_specials, score_key, score_long,
+                                 HTFT, htft_col, htft_long)
 
 log = get_logger("specials_bt")
 START, EVAL = "2022-07-01", "2023-07-01"
@@ -63,6 +64,12 @@ def generate() -> pd.DataFrame:
                    "corners_total": (r.hc + r.ac) if pd.notna(r.hc) else np.nan}
             for L, p in sp.get("corners", {}).items():
                 row[f"c{int(L * 10)}_raw"] = p
+            if pd.notna(r.hthg):
+                ht = "1" if r.hthg > r.htag else ("X" if r.hthg == r.htag else "2")
+                ft = "1" if r.fthg > r.ftag else ("X" if r.fthg == r.ftag else "2")
+            for k in HTFT:
+                row[htft_col(k) + "_raw"] = sp["htft"][k]
+                row[htft_col(k) + "_hit"] = int(ht + "/" + ft == k) if pd.notna(r.hthg) else np.nan
             for sc in SCORES:
                 row[f"sc{sc[0]}{sc[1]}_raw"] = sp["scores"][score_key(sc)]
                 row[f"sc{sc[0]}{sc[1]}_hit"] = int(r.fthg == sc[0] and r.ftag == sc[1])
@@ -81,6 +88,10 @@ def walk_forward(bt: pd.DataFrame) -> pd.DataFrame:
         te = bt[bt["month"] == mo].copy()
         te["bh"] = cal.predict("bh", te["bh_raw"])
         te["six"] = cal.predict("six", te["six_raw"])
+        for kk in HTFT:
+            c = htft_col(kk)
+            if c + "_raw" in te:
+                te[c] = cal.predict("htft", te[c + "_raw"])
         for sc in SCORES:
             k = f"sc{sc[0]}{sc[1]}"
             if f"{k}_raw" in te:
@@ -154,6 +165,18 @@ def report(pred: pd.DataFrame) -> dict:
         L += [f"| {i} | {pct(r.lo)}–{pct(r.hi)} | {int(r.n)} | {pct(r.p)} | {pct(r.hit)} |" for i, r in g.iterrows()]
         summ[key] = {"base": float(d[base].mean()), "top5": float(top[base].mean()), "top5_p": float(top[key].mean()),
                      "top5_n": int(len(top)), "deciles": g.reset_index().astype(str).to_dict("records")}
+    # İY/MS
+    hl = htft_long(pred, suffix="")
+    if len(hl):
+        L += ["", "## İlk Yarı / Maç Sonu (1/2, 2/1, 1/0, 2/0, 0/0)", "",
+              "| İY/MS | n | Ort. tahmin | Gerçekleşen | Olasılığı en yüksek %10'luk dilim (tahmin → gerçekleşen) |", "|---|---|---|---|---|"]
+        summ["htft"] = {}
+        for k, g in hl.groupby("sel", sort=False):
+            top = g[g["p_raw"] >= g["p_raw"].quantile(0.9)]
+            L.append(f"| {k.replace('X', '0')} | {len(g)} | {pct(g['p_raw'].mean())} | {pct(g['hit'].mean())} | "
+                     f"{pct(top['p_raw'].mean())} → {pct(top['hit'].mean())} (n={len(top)}) |")
+            summ["htft"][k] = {"p": float(g["p_raw"].mean()), "hit": float(g["hit"].mean()),
+                               "top_p": float(top["p_raw"].mean()), "top_hit": float(top["hit"].mean())}
     # Maç skorları
     sl = score_long(pred, suffix="")
     if len(sl):
