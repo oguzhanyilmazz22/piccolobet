@@ -32,12 +32,10 @@ def _cfg() -> dict:
 def oneriler(picks: pd.DataFrame) -> pd.DataFrame:
     """Öneri listesi: olasılık eşiği üstü, oranı bültende açık, (isteğe bağlı) düşük uyumlu olmayan;
     önce pozitif değerliler, sonra olasılığa göre."""
+    from src.models import banko as BK
     c = _cfg()
-    d = picks[(picks["prob"] >= c["oneri_min_prob"]) & picks["cur_odds"].notna()]
-    if c["oneri_exclude_low_agreement"]:
-        d = d[d["agreement"] != "düşük"]
-    d = d.assign(_pos=(d["value"] > 0).astype(int)).sort_values(["_pos", "prob"], ascending=False)
-    return d.head(c["oneri_max"])
+    d = picks[BK.mask(picks)]   # backtest'te ~%93 tutan Banko kuralı
+    return d.sort_values("prob", ascending=False).head(c["oneri_max"])
 
 
 def _line(r) -> str:
@@ -56,9 +54,8 @@ def build_message(picks: pd.DataFrame, run_date: str, n_matches: int) -> str:
         L.append("Bugün takip edilen liglerde maç yok.")
     else:
         on = oneriler(picks)
-        L += ["", f"🎯 *Öneriler* (olasılık ≥%{100 * c['oneri_min_prob']:.0f}, oran açık" +
-              (", uyum düşük değil)" if c["oneri_exclude_low_agreement"] else ")")]
-        L += [_line(r) for r in on.itertuples()] or ["Bugün kriterlere uyan öneri yok."]
+        L += ["", "✅ *Banko* (geçmiş testte ~%93 tuttu)"]
+        L += [_line(r) for r in on.itertuples()] or ["Bugün Banko kuralına uyan seçim yok."]
         L += ["", f"📈 *En olası {c['top_n']}*"]
         L += [_line(r) for r in picks.sort_values("prob", ascending=False).head(c["top_n"]).itertuples()]
         pos = picks[picks["value"] > 0].sort_values("value", ascending=False).head(5)

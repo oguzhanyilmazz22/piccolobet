@@ -154,7 +154,7 @@ class SpecialsCalibrator:
             self.models["corner"] = Iso().fit(p, y)
         return self
 
-    CORNER_CAP = 0.87  # backtest: %88+ denilen yerde gerçekleşen ~%85; daha yüksek iddia edilmez
+    CORNER_CAP = 0.80  # backtest: %75–80 her sezon tutarlı, üstü sezondan sezona dalgalı (2025-26: %86 → %71)
 
     def predict(self, key, p):
         m = self.models.get(key)

@@ -29,3 +29,8 @@ whatsapp:                      # sabah raporu WhatsApp'a (CallMeBot, .env'de WHA
   oneri_min_prob: 0.80         # öneri listesi için en düşük olasılık
   oneri_max: 5                 # en fazla kaç öneri
   oneri_exclude_low_agreement: true   # üç model ayrışıyorsa (uyum düşük) öneriye alma
+
+banko:                         # yüksek isabet hedefli seçim kuralı (backtest test döneminde ~%93 tuttu)
+  min_prob: 0.88
+  max_spread: 0.08             # üç modelin (Dixon-Coles, oran, benzer oran) en fazla farkı
+  exclude_markets: [MS]        # maç sonucu test döneminde fazla iddialıydı

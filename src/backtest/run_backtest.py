@@ -228,6 +228,8 @@ def main(reuse_base: bool = False):
         base = generate_base()
     pred = walk_forward(base)
     pred.to_parquet(MODELS_DIR / "backtest_predictions.parquet")
+    from src.models.banko import save_stats
+    save_stats(pred)
     s = summarize(pred)
     final = Ensemble().fit(base)
     final.save(MODELS_DIR / "ensemble.pkl")

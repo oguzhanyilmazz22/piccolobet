@@ -60,3 +60,15 @@ def test_specials_math():
     assert c[7.5] > c[9.5] > c[11.5]
     assert 0 < p_btts_both_halves(1.5, 1.2, 0.44) < 0.2
     assert abs(p_six_plus(score_matrix(1.5, 1.2)) - (1 - poisson.cdf(5, 2.7))) < 1e-4
+
+
+def test_banko_mask():
+    import pandas as pd
+    from src.models.banko import mask
+    df = pd.DataFrame([
+        {"market": "CS", "prob": 0.92, "p_dc": 0.90, "p_odds": 0.91, "p_sim": 0.93},   # banko
+        {"market": "MS", "prob": 0.92, "p_dc": 0.90, "p_odds": 0.91, "p_sim": 0.93},   # MS hariç
+        {"market": "O15", "prob": 0.85, "p_dc": 0.85, "p_odds": 0.85, "p_sim": 0.85},  # eşik altı
+        {"market": "O15", "prob": 0.90, "p_dc": 0.75, "p_odds": 0.91, "p_sim": 0.90},  # modeller ayrışıyor
+    ])
+    assert mask(df).tolist() == [True, False, False, False]

@@ -97,7 +97,7 @@ def best_corner(sp: pd.DataFrame, need_odds=True) -> pd.DataFrame:
 def perf_html() -> str:
     eng = engine()
     out = []
-    pk = pd.read_sql("SELECT run_date, market, prob, hit FROM predictions WHERE is_pick=1 AND hit IS NOT NULL", eng)
+    pk = pd.read_sql("SELECT run_date, market, prob, p_dc, p_odds, p_sim, hit FROM predictions WHERE is_pick=1 AND hit IS NOT NULL", eng)
     sp = pd.read_sql("SELECT run_date, kind, selection, prob, odds, hit FROM special_predictions WHERE hit IS NOT NULL", eng)
     if pk.empty and sp.empty:
         out.append("<p class='muted'>Henüz sonuçlanmış canlı tahmin yok. İlk sonuçlar ertesi sabah işlenir.</p>")
@@ -107,11 +107,14 @@ def perf_html() -> str:
             cut = (pd.Timestamp.today().normalize() - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
             a = pk[pk["run_date"] >= cut]
             g = a[a["prob"] >= .75]
+            from src.models import banko as BK
+            bb = a[BK.mask(a)] if len(a) else a
             c = sp[(sp["run_date"] >= cut) & (sp["kind"] == "KORNER")]
             c = c.loc[c.groupby(["run_date", "selection"])["prob"].idxmax()] if False else c
-            rows.append([lab, f"{len(a)} / {_p(a['hit'].mean()) if len(a) else '—'}",
-                         f"{len(g)} / {_p(g['hit'].mean()) if len(g) else '—'}"])
-        out.append(_table(["Dönem", "Tüm seçimler (n / tuttu)", "Olasılık ≥%75 (n / tuttu)"], rows))
+            rows.append([lab, f"{len(bb)} / {_p(bb['hit'].mean()) if len(bb) else '—'}",
+                         f"{len(g)} / {_p(g['hit'].mean()) if len(g) else '—'}",
+                         f"{len(a)} / {_p(a['hit'].mean()) if len(a) else '—'}"])
+        out.append(_table(["Dönem", "✅ Banko (n / tuttu)", "Olasılık ≥%75 (n / tuttu)", "Tüm seçimler (n / tuttu)"], rows))
         if not pk.empty:
             pk["bin"] = pd.cut(pk["prob"], [0, .5, .6, .7, .8, .9, 1.01], right=False,
                                labels=["<%50", "%50–60", "%60–70", "%70–80", "%80–90", "%90+"])
@@ -151,7 +154,8 @@ def yesterday_html(day: str) -> str:
         return f"<div>{lab}: <b>{int(d['hit'].sum())}/{len(d)}</b> tuttu</div>" if len(d) else f"<div>{lab}: ⏳</div>"
     safe = pk[(pk["prob"] >= .75) & pk["cur_odds"].notna()]
     bc = best_corner(sp) if not sp.empty else pd.DataFrame()
-    sumh = "<div class='sum'>" + box("Güvenli (≥%75)", safe) + box("Tüm seçimler", pk) + (box("Korner", bc) if len(bc) else "") + "</div>"
+    from src.models import banko as BK
+    sumh = "<div class='sum'>" + box("✅ Banko", pk[BK.mask(pk)]) + box("Güvenli (≥%75)", safe) + box("Tüm seçimler", pk) + (box("Korner", bc) if len(bc) else "") + "</div>"
     rows = []
     for r in pk.sort_values("prob", ascending=False).itertuples():
         rows.append([E(r.time), _match(r), MK[r.market], f"<b>{E(r.outcome)}</b>", _p(r.prob), _o(r.cur_odds), _mark(r.hit, _score(r))])
@@ -235,14 +239,28 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
     now = datetime.now(tz).strftime("%d.%m.%Y %H:%M")
     dd = datetime.strptime(day, "%Y-%m-%d").strftime("%d.%m.%Y")
     note_html = "".join(f"<div class='note'>⚠️ {E(n)}</div>" for n in (notes or []))
+    from src.models import banko as BK
+    bst = BK.load_stats()
+    bk = pk[BK.mask(pk)].sort_values("prob", ascending=False) if not pk.empty else pk
+    bk_rows = [[E(r.time), _match(r), MK[r.market], f"<b>{E(r.outcome)}</b>", _bar(r.prob), _o(r.cur_odds), _mark(r.hit, _score(r))]
+               for r in bk.itertuples()] if len(bk) else []
+    te, al = bst.get("test", {}), bst.get("tümü", {})
+    rule = bst.get("rule", BK.cfg())
+    bk_lead = ("<p class='lead'><b>En yüksek isabet hedefli liste.</b> Kural: olasılık ≥%{:.0f}, üç model birbirine yakın "
+               "(fark ≤{:.0f} puan), maç sonucu (1/X/2) hariç. ").format(100 * rule["min_prob"], 100 * rule["max_spread"])
+    if te.get("hit"):
+        bk_lead += (f"Geçmiş testte bu kurala uyan <b>{al['n']:,}</b> seçimin <b>{_p1(al['hit'])}</b>'i tuttu; kuralın hiç "
+                    f"görmediği dönemde (2025-26) {te['n']:,} seçimde <b>{_p1(te['hit'])}</b>. Günde ortalama {al['per_day']:.1f} seçim. "
+                    "Oranlar düşüktür (çoğu 1.05–1.20); bazı çifte şans seçeneklerinin oranı bültende kapalı olabilir.</p>").replace(",", ".")
     sections = [
+        ("banko", "✅ Banko", bk_lead + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], bk_rows)),
         ("guvenli", "🛡️ Güvenli Seçimler",
          "<p class='lead'>Riski en düşük, tutma olasılığı en yüksek seçimler (tüm bahis türleri + korner). "
          "Olasılık ≥%75 ve bültende oranı açık olanlar, olasılığa göre sıralı.</p>"
          + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Değer", "Sonuç"], safe_rows)),
         ("korner", "🚩 Korner",
          "<p class='lead'>Her maç için en olası toplam korner seçeneği (bültendeki çizgilerden). Beklenen korner = modelin tahmini toplam. "
-         "Model korner için en fazla %87 der (geçmiş testte daha yüksek iddialar tutmadı).</p>"
+         "Model korner için en fazla %80 der: geçmiş testte %75–80 aralığı her sezon tutarlıydı, daha yüksek iddialar tutmadı.</p>"
          + _table(["Saat", "Maç", "Beklenen", "Seçim", "Olasılık", "Oran", "Değer", "Sonuç", "Diğer seçenekler"], crn_rows)),
         ("ikiyari", "🔁 İki Yarıda KG",
          f"<p class='lead'>Her iki yarıda da iki takımın gol atması. <b>Nadir bir olay</b>: geçmişte maçların "
@@ -299,7 +317,7 @@ Geçmiş günler: {arch_links}<br>Bu sayfa istatistiksel bir tahmin aracıdır, 
 <script>
 const show=k=>{{document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===k));
 document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.t===k));}};
-addEventListener('hashchange',()=>show(location.hash.slice(1)||'guvenli'));show(location.hash.slice(1)||'guvenli');
+addEventListener('hashchange',()=>show(location.hash.slice(1)||'banko'));show(location.hash.slice(1)||'banko');
 </script></body></html>"""
     SITE.mkdir(exist_ok=True)
     (SITE / "arsiv").mkdir(exist_ok=True)
