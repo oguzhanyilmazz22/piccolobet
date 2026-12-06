@@ -54,5 +54,16 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         if: env.MODE == 'run'
         with: { path: site }
-      - uses: actions/deploy-pages@v4
+      - id: deploy1
+        uses: actions/deploy-pages@v4
         if: env.MODE == 'run'
+        continue-on-error: true
+      # GitHub Pages geçici hata verirse 1 dk sonra ikinci deneme
+      - if: env.MODE == 'run' && steps.deploy1.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/upload-pages-artifact@v3
+        if: env.MODE == 'run' && steps.deploy1.outcome == 'failure'
+        with: { path: site, name: github-pages-2 }
+      - uses: actions/deploy-pages@v4
+        if: env.MODE == 'run' && steps.deploy1.outcome == 'failure'
+        with: { artifact_name: github-pages-2 }
