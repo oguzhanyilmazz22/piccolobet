@@ -167,6 +167,8 @@ def run(day: str | None = None):
     from src.fetch.results import settle_predictions
     step("Geçmiş veri güncelleme", update_history)                 # 2) (1. adımın skorları da buradan gelir)
     step("Dünün sonuçlarını işleme", settle_predictions)            # 1)
+    from src.virtual import kasa
+    step("Sanal kasa sonuçları", kasa.settle)
     res = step("Bülten ve oranlar", lambda: fetch_today(day))      # 3) + 4)
     if res is not None and res[0].empty:
         notes.append("Nesine bülteninde bugün için config'teki liglerden maç bulunamadı.")
@@ -177,6 +179,7 @@ def run(day: str | None = None):
         fx = pd.read_sql("SELECT fixture_id, kickoff_utc FROM fixtures WHERE date=:d", engine(), params={"d": day})
         step("Tahminleri kaydetme", lambda: save_predictions(df, day, dict(zip(fx.fixture_id, fx.kickoff_utc))))
         step("Özel bahisleri kaydetme", lambda: save_specials(df.attrs.get("specials"), day))
+        step("Sanal kuponlar", lambda: kasa.create_daily(day, datetime.now(tz).replace(tzinfo=None)))
         picks = df[df["is_pick"] == 1].copy()                       # 6)
         if cfg.get("threshold"):
             picks = picks[picks["prob"] >= cfg["threshold"]]

@@ -34,3 +34,12 @@ banko:                         # yüksek isabet hedefli seçim kuralı (backtest
   min_prob: 0.88
   max_spread: 0.08             # üç modelin (Dixon-Coles, oran, benzer oran) en fazla farkı
   exclude_markets: [MS]        # maç sonucu test döneminde fazla iddialıydı
+
+sanal_kasa:                    # GERÇEK PARA YOK — stratejileri gerçek oran/sonuçla takip eder
+  baslangic: 1000              # TL
+  hedef_oran: 1.50             # seans kuponu toplam oranı en az
+  ust_oran: 1.75               # ... en fazla (gereksiz risk almamak için)
+  max_mac: 3                   # seans kuponunda en fazla maç
+  seans_penceresi_dk: 90       # aynı seanstaki maçların başlama saatleri arasındaki en fazla fark
+  min_mac_olasiligi: 0.60
+  sistem_birim: 2              # sistem kuponunda kombinasyon başına TL (42 kombinasyon = 84 TL)

@@ -50,7 +50,7 @@ def compute(fx: pd.DataFrame, mt: pd.DataFrame, open_o: dict, cur_o: dict, dcs: 
         base = {"fixture_id": f.fixture_id, "league": f.league, "time": f.time, "home": f.home, "away": f.away}
         # Her iki yarıda KG
         rows.append({**base, "kind": "IKIYARI_KG", "selection": "Var", "prob": float(cal.predict("bh", [sp["bh"]])[0]),
-                     "odds": None, "extra": json.dumps({"xg": round(sp["lh"] + sp["la"], 2)})})
+                     "odds": (cu.get("IKIYARI", {}) or od.get("IKIYARI", {})).get("Var"), "extra": json.dumps({"xg": round(sp["lh"] + sp["la"], 2)})})
         # 6+ gol
         o6 = (cu.get("GOL", {}) or od.get("GOL", {})).get("Üst 5.5")
         p6 = float(cal.predict("six", [sp["six"]])[0])

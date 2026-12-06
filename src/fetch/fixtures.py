@@ -89,6 +89,12 @@ def parse_bulletin(js: dict, day: str | None = None) -> tuple[pd.DataFrame, pd.D
                    "time": ko.strftime("%H:%M"), "kickoff_utc": datetime.utcfromtimestamp(e["ESD"] / 1000).isoformat(),
                    "home": e["HN"], "away": e["AN"], "home_fd": home, "away_fd": away, "status": "NS"})
         for m in e.get("MA", []):
+            if m.get("MTID") == 801:   # hangi yarıda KG: N3 = her iki yarıda KG Var (bültenle doğrulandı)
+                for o in m.get("OCA", []):
+                    if o.get("N") == 3 and o.get("O") and float(o["O"]) > 1.01:
+                        od.append({"fixture_id": fid, "taken_at": now, "source": "nesine", "market": "IKIYARI",
+                                   "outcome": "Var", "odds": float(o["O"])})
+                continue
             if m.get("MTID") == 777:
                 for o in m.get("OCA", []):
                     n = o.get("N", 0)

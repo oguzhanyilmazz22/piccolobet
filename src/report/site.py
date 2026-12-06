@@ -164,6 +164,75 @@ def yesterday_html(day: str) -> str:
     return head + sumh + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows)
 
 
+def _spark(hist, start=1000.0):
+    if len(hist) < 2:
+        return ""
+    ys = [start] + [h[2] for h in hist]
+    lo, hi = min(ys + [0]), max(ys)
+    w, h = 320, 70
+    pts = " ".join(f"{i * w / (len(ys) - 1):.1f},{h - (y - lo) / ((hi - lo) or 1) * (h - 6) - 3:.1f}" for i, y in enumerate(ys))
+    base = h - (start - lo) / ((hi - lo) or 1) * (h - 6) - 3
+    return (f"<svg viewBox='0 0 {w} {h}' width='100%' height='{h}' preserveAspectRatio='none'>"
+            f"<line x1='0' x2='{w}' y1='{base:.1f}' y2='{base:.1f}' stroke='currentColor' stroke-opacity='.25' stroke-dasharray='4 4'/>"
+            f"<polyline points='{pts}' fill='none' stroke='#1f6feb' stroke-width='2'/></svg>")
+
+
+def kasa_html(day: str) -> str:
+    from src.virtual import kasa as K
+    try:
+        sm = K.summary()
+        cps = pd.read_sql("SELECT * FROM v_coupons ORDER BY date DESC, kasa, seq", engine())
+    except Exception:
+        return "<p class='muted'>Sanal kasa henüz başlamadı.</p>"
+    start = K._cfg()["start"]
+    out = ["<p class='lead'><b>Gerçek para yok.</b> Bot her gün kuponları kendisi kurar ve oynamış gibi yapar; "
+           "sonuçlar gerçek maçlardan, oranlar Nesine bülteninden.</p><div class='sum'>"]
+    for k, lab, desc in (("seans", "💼 Kasa 1 — Seans kuponu", "toplam oran ≥1.50, 1–3 maç, kasanın tamamı bir sonraki seansa devreder"),
+                         ("sistem", "🎲 Kasa 2 — Sürpriz sistem", "6 maç · 6+ gol / skor 1-2 / 2-1 / iki yarıda KG · sistem 3-4-5-6")):
+        x = sm.get(k, {})
+        chg = x.get("bank", start) - start
+        cls = "pos" if chg >= 0 else "neg"
+        out.append(f"<div style='min-width:260px;flex:1'><b>{lab}</b><br><small class='muted'>{desc}</small><br>"
+                   f"<span style='font-size:24px;font-weight:700'>{x.get('bank', start):,.2f} TL</span> "
+                   f"<span class='{cls}'>({chg:+,.2f})</span><br><small>Sonuçlanan kupon: {x.get('n', 0)} · kazanan: {x.get('won', 0)}"
+                   f" · açık: {x.get('open', 0)} · kasa sıfırlama: {x.get('resets', 0)}</small>{_spark(x.get('history', []), start)}</div>"
+                   .replace(",", "X").replace(".", ",").replace("X", "."))
+    out.append("</div>")
+
+    def legs_table(legs):
+        rows = []
+        for l in legs:
+            h = K._leg_hit(l)
+            rows.append([E(l["time"]), f"<b>{E(l['home'])} – {E(l['away'])}</b><br><small>{E(l['league'])}</small>",
+                         MK.get(l["market"], l["market"]), f"<b>{E(l['outcome'])}</b>", _p(l["prob"]), _o(l["odds"]), _mark(h)])
+        return _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows)
+
+    today = cps[cps["date"] == day]
+    if today.empty:
+        out.append("<p class='muted'>Bugün için sanal kupon yok (uygun oran/maç bulunamadı).</p>")
+    for r in today.itertuples():
+        legs = json.loads(r.legs)
+        st = {"açık": "⏳ açık", "kazandı": "<span class='mk hit'>✓</span> kazandı", "kaybetti": "<span class='mk miss'>✗</span> kaybetti"}.get(r.status, r.status)
+        if r.kasa == "seans":
+            stake = f"{r.stake:,.2f} TL".replace(",", "X").replace(".", ",").replace("X", ".") if pd.notna(r.stake) else "kasanın tamamı (önceki seans bitince belli olur)"
+            head = f"💼 Seans {r.seq} · {r.start_time}–{r.end_time} · toplam oran <b>{r.total_odds:.2f}</b> · tahmini tutma %{100 * r.est_prob:.0f} · yatırılan: {stake} · {st}"
+        else:
+            head = (f"🎲 Sistem 3-4-5-6 · 42 kombinasyon × {r.unit:g} TL = <b>{42 * r.unit:g} TL</b> · 6'lı oran {r.total_odds:,.0f} · {st}"
+                    + (f" · ödeme {r.payout:,.2f} TL" if pd.notna(r.payout) else ""))
+        if pd.notna(r.bank_after):
+            head += f" · kasa → <b>{r.bank_after:,.2f} TL</b>"
+        out.append(f"<h4>{head}</h4>" + legs_table(legs))
+    past = cps[(cps["date"] < day) & cps["status"].isin(["kazandı", "kaybetti"])].head(20)
+    if len(past):
+        rows = [[E(r.date), "Seans " + str(r.seq) if r.kasa == "seans" else "Sistem", f"{r.total_odds:.2f}",
+                 f"{r.stake:,.2f}", _mark(1 if r.status == "kazandı" else 0), f"{r.payout:,.2f}", f"<b>{r.bank_after:,.2f}</b>"]
+                for r in past.itertuples()]
+        out.append("<h4>Geçmiş kuponlar</h4>" + _table(["Tarih", "Kupon", "Oran", "Yatırılan", "Sonuç", "Ödeme", "Kasa"], rows))
+    out.append("<p class='muted'><small>Seans kuponunda tüm kasa yatırıldığı için tek bir kayıp kasayı sıfırlar; o durumda 1.000 TL ile "
+               "yeniden başlanır ve 'kasa sıfırlama' sayılır. Bu bir test aracıdır, gerçek bahis tavsiyesi değildir.</small></p>")
+    return "".join(out)
+
+
 def build(day: str | None = None, notes: list[str] | None = None, write_index: bool = True) -> str:
     cfg = load_config()
     tz = ZoneInfo(cfg["timezone"])
@@ -278,6 +347,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
          "Biten maçta gerçek skor son sütunda, tutan skorun yanında ✓ görünür.</p>"
          + _table(["Saat", "Maç", "2-1", "1-2", "2-0", "1-0", "0-0", "Skor"], skor_rows)),
         ("tum", "📋 Tüm Maçlar", _table(["Saat", "Maç", "Skor", "Her bahis türünde en olası seçim"], all_rows, "wide")),
+        ("kasa", "💰 Sanal Kasa", kasa_html(day)),
         ("dun", "🕘 Dün", yesterday_html(day)),
         ("perf", "📊 Performans", perf_html()),
     ]
