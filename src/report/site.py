@@ -164,6 +164,11 @@ def yesterday_html(day: str) -> str:
     return head + sumh + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows)
 
 
+def _tl(x) -> str:
+    """Türkçe sayı biçimi: 1.234,56"""
+    return f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def _spark(hist, start=1000.0):
     if len(hist) < 2:
         return ""
@@ -193,10 +198,9 @@ def kasa_html(day: str) -> str:
         chg = x.get("bank", start) - start
         cls = "pos" if chg >= 0 else "neg"
         out.append(f"<div style='min-width:260px;flex:1'><b>{lab}</b><br><small class='muted'>{desc}</small><br>"
-                   f"<span style='font-size:24px;font-weight:700'>{x.get('bank', start):,.2f} TL</span> "
-                   f"<span class='{cls}'>({chg:+,.2f})</span><br><small>Sonuçlanan kupon: {x.get('n', 0)} · kazanan: {x.get('won', 0)}"
-                   f" · açık: {x.get('open', 0)} · kasa sıfırlama: {x.get('resets', 0)}</small>{_spark(x.get('history', []), start)}</div>"
-                   .replace(",", "X").replace(".", ",").replace("X", "."))
+                   f"<span style='font-size:24px;font-weight:700'>{_tl(x.get('bank', start))} TL</span> "
+                   f"<span class='{cls}'>({'+' if chg >= 0 else '−'}{_tl(abs(chg))})</span><br><small>Sonuçlanan kupon: {x.get('n', 0)} · kazanan: {x.get('won', 0)}"
+                   f" · açık: {x.get('open', 0)} · kasa sıfırlama: {x.get('resets', 0)}</small>{_spark(x.get('history', []), start)}</div>")
     out.append("</div>")
 
     def legs_table(legs):
@@ -216,18 +220,18 @@ def kasa_html(day: str) -> str:
         legs = json.loads(r.legs)
         st = {"açık": "⏳ açık", "kazandı": "<span class='mk hit'>✓</span> kazandı", "kaybetti": "<span class='mk miss'>✗</span> kaybetti"}.get(r.status, r.status)
         if r.kasa == "seans":
-            stake = f"{r.stake:,.2f} TL".replace(",", "X").replace(".", ",").replace("X", ".") if pd.notna(r.stake) else "kasanın tamamı (önceki seans bitince belli olur)"
+            stake = f"{_tl(r.stake)} TL" if pd.notna(r.stake) else "kasanın tamamı (önceki seans bitince belli olur)"
             head = f"💼 Seans {r.seq} · {r.start_time}–{r.end_time} · toplam oran <b>{r.total_odds:.2f}</b> · tahmini tutma %{100 * r.est_prob:.0f} · yatırılan: {stake} · {st}"
         else:
             head = (f"🎲 Sistem 3-4-5-6 · 42 kombinasyon × {r.unit:g} TL = <b>{42 * r.unit:g} TL</b> · 6'lı oran {r.total_odds:,.0f} · {st}"
-                    + (f" · ödeme {r.payout:,.2f} TL" if pd.notna(r.payout) else ""))
+                    + (f" · ödeme {_tl(r.payout)} TL" if pd.notna(r.payout) else ""))
         if pd.notna(r.bank_after):
-            head += f" · kasa → <b>{r.bank_after:,.2f} TL</b>"
+            head += f" · kasa → <b>{_tl(r.bank_after)} TL</b>"
         out.append(f"<h4>{head}</h4>" + legs_table(legs))
     past = cps[(cps["date"] < day) & cps["status"].isin(["kazandı", "kaybetti"])].head(20)
     if len(past):
         rows = [[E(r.date), "Seans " + str(r.seq) if r.kasa == "seans" else "Sistem", f"{r.total_odds:.2f}",
-                 f"{r.stake:,.2f}", _mark(1 if r.status == "kazandı" else 0), f"{r.payout:,.2f}", f"<b>{r.bank_after:,.2f}</b>"]
+                 _tl(r.stake), _mark(1 if r.status == "kazandı" else 0), _tl(r.payout), f"<b>{_tl(r.bank_after)}</b>"]
                 for r in past.itertuples()]
         out.append("<h4>Geçmiş kuponlar</h4>" + _table(["Tarih", "Kupon", "Oran", "Yatırılan", "Sonuç", "Ödeme", "Kasa"], rows))
     out.append("<p class='muted'><small>Seans kuponunda tüm kasa yatırıldığı için tek bir kayıp kasayı sıfırlar; o durumda 1.000 TL ile "
