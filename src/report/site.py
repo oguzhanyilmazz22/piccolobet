@@ -45,6 +45,25 @@ def _bar(p, cap=1.0):
     return f"<div class='bar'><i class='{tone}' style='width:{w:.0f}%'></i><b>{_p(p)}</b></div>"
 
 
+def _mark(hit, score=None):
+    """Sonuç işareti: yeşil ✓ tuttu, kırmızı ✗ tutmadı, gri ⏳ sonuç bekleniyor."""
+    sc = f"<small>{E(score)}</small>" if score else ""
+    if hit is None or (isinstance(hit, float) and pd.isna(hit)):
+        return f"<span class='mk pend' title='Sonuç bekleniyor'>⏳</span>{sc}"
+    if int(hit) == 1:
+        return f"<span class='mk hit' title='Tuttu'>✓</span>{sc}"
+    return f"<span class='mk miss' title='Tutmadı'>✗</span>{sc}"
+
+
+def _score(r):
+    try:
+        if pd.notna(r.fthg) and pd.notna(r.ftag):
+            return f"{int(r.fthg)}-{int(r.ftag)}"
+    except AttributeError:
+        pass
+    return None
+
+
 def _table(head, rows, cls=""):
     if not rows:
         return "<p class='muted'>Bugün bu bölüm için uygun maç yok.</p>"
@@ -59,9 +78,9 @@ def _match(r):
 
 def load_day(day):
     eng = engine()
-    pk = pd.read_sql("SELECT p.*, f.time FROM predictions p JOIN fixtures f USING(fixture_id) "
+    pk = pd.read_sql("SELECT p.*, f.time, f.fthg, f.ftag FROM predictions p JOIN fixtures f USING(fixture_id) "
                      "WHERE p.run_date=:d AND p.is_pick=1", eng, params={"d": day})
-    sp = pd.read_sql("SELECT s.*, f.time FROM special_predictions s JOIN fixtures f USING(fixture_id) "
+    sp = pd.read_sql("SELECT s.*, f.time, f.fthg, f.ftag FROM special_predictions s JOIN fixtures f USING(fixture_id) "
                      "WHERE s.run_date=:d", eng, params={"d": day})
     return pk, sp
 
@@ -119,7 +138,29 @@ def perf_html() -> str:
     return "".join(out)
 
 
-def build(day: str | None = None, notes: list[str] | None = None) -> str:
+def yesterday_html(day: str) -> str:
+    """Bir önceki günün tahminleri: sonuç işaretleri ve özet."""
+    prev = (pd.Timestamp(day) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    pk, sp = load_day(prev)
+    if pk.empty and sp.empty:
+        return "<p class='muted'>Dün için kayıtlı tahmin yok.</p>"
+    head = f"<p class='lead'>{pd.Timestamp(prev):%d.%m.%Y} tahminleri ve sonuçları.</p>"
+
+    def box(lab, d):
+        d = d[d["hit"].notna()]
+        return f"<div>{lab}: <b>{int(d['hit'].sum())}/{len(d)}</b> tuttu</div>" if len(d) else f"<div>{lab}: ⏳</div>"
+    safe = pk[(pk["prob"] >= .75) & pk["cur_odds"].notna()]
+    bc = best_corner(sp) if not sp.empty else pd.DataFrame()
+    sumh = "<div class='sum'>" + box("Güvenli (≥%75)", safe) + box("Tüm seçimler", pk) + (box("Korner", bc) if len(bc) else "") + "</div>"
+    rows = []
+    for r in pk.sort_values("prob", ascending=False).itertuples():
+        rows.append([E(r.time), _match(r), MK[r.market], f"<b>{E(r.outcome)}</b>", _p(r.prob), _o(r.cur_odds), _mark(r.hit, _score(r))])
+    for r in (bc.itertuples() if len(bc) else []):
+        rows.append([E(r.time), _match(r), MK["KORNER"], f"<b>{E(r.selection)}</b>", _p(r.prob), _o(r.odds), _mark(r.hit)])
+    return head + sumh + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows)
+
+
+def build(day: str | None = None, notes: list[str] | None = None, write_index: bool = True) -> str:
     cfg = load_config()
     tz = ZoneInfo(cfg["timezone"])
     day = day or datetime.now(tz).strftime("%Y-%m-%d")
@@ -128,14 +169,14 @@ def build(day: str | None = None, notes: list[str] | None = None) -> str:
     n_match = pk["fixture_id"].nunique() if not pk.empty else 0
 
     # 1) Güvenli seçimler: tüm bahis türleri + korner, oranı açık, olasılık >= %75
-    safe = pk[["fixture_id", "time", "league", "home", "away", "market", "outcome", "prob", "cur_odds", "value"]].rename(
+    safe = pk[["fixture_id", "time", "league", "home", "away", "market", "outcome", "prob", "cur_odds", "value", "hit", "fthg", "ftag"]].rename(
         columns={"cur_odds": "odds", "outcome": "sel"}) if not pk.empty else pd.DataFrame()
     bc = best_corner(sp) if not sp.empty else pd.DataFrame()
     if not bc.empty:
         safe = pd.concat([safe, bc.rename(columns={"selection": "sel", "kind": "market"})[safe.columns]], ignore_index=True)
     if not safe.empty:
         safe = safe[(safe["prob"] >= .75) & safe["odds"].notna()].sort_values("prob", ascending=False)
-    safe_rows = [[E(r.time), _match(r), MK[r.market], f"<b>{E(r.sel)}</b>", _bar(r.prob), _o(r.odds), _v(r.value)]
+    safe_rows = [[E(r.time), _match(r), MK[r.market], f"<b>{E(r.sel)}</b>", _bar(r.prob), _o(r.odds), _v(r.value), _mark(r.hit, _score(r))]
                  for r in safe.head(30).itertuples()] if not safe.empty else []
 
     # 2) Korner
@@ -151,23 +192,44 @@ def build(day: str | None = None, notes: list[str] | None = None) -> str:
             alt = b.iloc[1:3]
             more = ", ".join(f"{E(x.selection)} {_p(x.prob)} @{_o(x.odds)}" for x in alt.itertuples())
             crn_rows.append((top["prob"], [E(r0["time"]), _match(r0), f"{exp}", f"<b>{E(top['selection'])}</b>",
-                                           _bar(top["prob"]), _o(top["odds"]), _v(top["value"]), f"<small>{more}</small>"]))
+                                           _bar(top["prob"]), _o(top["odds"]), _v(top["value"]), _mark(top["hit"]),
+                                           f"<small>{more}</small>"]))
         crn_rows = [r for _, r in sorted(crn_rows, key=lambda x: -x[0])]
 
     # 3) İki yarıda KG ve 4) 6+ gol
     def special_rows(kind):
         d = sp[sp["kind"] == kind].sort_values("prob", ascending=False) if not sp.empty else pd.DataFrame()
-        return [[E(r.time), _match(r), f"{json.loads(r.extra).get('xg', '—')}", _bar(r.prob, cap=.3), _o(r.odds), _v(r.value)]
-                for r in d.head(20).itertuples()] if not d.empty else []
+        return [[E(r.time), _match(r), f"{json.loads(r.extra).get('xg', '—')}", _bar(r.prob, cap=.3), _o(r.odds), _v(r.value),
+                 _mark(r.hit, _score(r))] for r in d.head(20).itertuples()] if not d.empty else []
+
+    # Maç skoru: her maç için 5 skorun olasılığı
+    skor_rows = []
+    if not sp.empty and (sp["kind"] == "SKOR").any():
+        for fid, g in sp[sp["kind"] == "SKOR"].groupby("fixture_id"):
+            r0 = g.iloc[0]
+            best = g["prob"].max()
+            cells = []
+            for sc in ("2-1", "1-2", "2-0", "1-0", "0-0"):
+                x = g[g["selection"] == sc]
+                if x.empty:
+                    cells.append("—"); continue
+                x = x.iloc[0]
+                hit = "" if pd.isna(x["hit"]) else (" <span class='mk hit'>✓</span>" if x["hit"] == 1 else "")
+                b = "<b>" if x["prob"] == best else ""
+                cells.append(f"{b}{_p(x['prob'])}{'</b>' if b else ''}<br><small>@{_o(x['odds'])}</small>{hit}")
+            skor_rows.append((best, [E(r0["time"]), _match(r0)] + cells + [_mark(None) if pd.isna(r0["fthg"]) else f"<b>{_score(r0)}</b>"]))
+        skor_rows = [r for _, r in sorted(skor_rows, key=lambda x: -x[0])]
 
     # 5) Tüm maçlar
     all_rows = []
     if not pk.empty:
         for (t, h, a), g in pk.sort_values(["time", "home"]).groupby(["time", "home", "away"], sort=False):
-            cells = " ".join(f"<span class='chip'>{MK[r.market]}: <b>{E(r.outcome)}</b> {_p(r.prob)}"
-                             f"{' @' + _o(r.cur_odds) if pd.notna(r.cur_odds) else ''}</span>"
+            chip = lambda r: ("hitc" if r.hit == 1 else "missc") if pd.notna(r.hit) else ""
+            cells = " ".join(f"<span class='chip {chip(r)}'>{MK[r.market]}: <b>{E(r.outcome)}</b> {_p(r.prob)}"
+                             f"{' @' + _o(r.cur_odds) if pd.notna(r.cur_odds) else ''}"
+                             f"{' ✓' if r.hit == 1 else (' ✗' if r.hit == 0 else '')}</span>"
                              for r in g.sort_values("prob", ascending=False).itertuples())
-            all_rows.append([E(t), _match(g.iloc[0]), cells])
+            all_rows.append([E(t), _match(g.iloc[0]), _mark(None) if _score(g.iloc[0]) is None else f"<b>{_score(g.iloc[0])}</b>", cells])
 
     bh, six = ss.get("bh", {}), ss.get("six", {})
     now = datetime.now(tz).strftime("%d.%m.%Y %H:%M")
@@ -177,22 +239,28 @@ def build(day: str | None = None, notes: list[str] | None = None) -> str:
         ("guvenli", "🛡️ Güvenli Seçimler",
          "<p class='lead'>Riski en düşük, tutma olasılığı en yüksek seçimler (tüm bahis türleri + korner). "
          "Olasılık ≥%75 ve bültende oranı açık olanlar, olasılığa göre sıralı.</p>"
-         + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Değer"], safe_rows)),
+         + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Değer", "Sonuç"], safe_rows)),
         ("korner", "🚩 Korner",
          "<p class='lead'>Her maç için en olası toplam korner seçeneği (bültendeki çizgilerden). Beklenen korner = modelin tahmini toplam. "
          "Model korner için en fazla %87 der (geçmiş testte daha yüksek iddialar tutmadı).</p>"
-         + _table(["Saat", "Maç", "Beklenen", "Seçim", "Olasılık", "Oran", "Değer", "Diğer seçenekler"], crn_rows)),
+         + _table(["Saat", "Maç", "Beklenen", "Seçim", "Olasılık", "Oran", "Değer", "Sonuç", "Diğer seçenekler"], crn_rows)),
         ("ikiyari", "🔁 İki Yarıda KG",
          f"<p class='lead'>Her iki yarıda da iki takımın gol atması. <b>Nadir bir olay</b>: geçmişte maçların "
          f"{_p1(bh.get('base'))}'inde oldu. Model en olası maçları bulmakta zorlanıyor (en iyi %10'luk dilimde gerçekleşen ~%8.6). "
          f"Liste en olası maçları gösterir; olasılıklar düşüktür.</p>"
-         + _table(["Saat", "Maç", "Beklenen gol", "Olasılık", "Oran", "Değer"], special_rows("IKIYARI_KG"))),
+         + _table(["Saat", "Maç", "Beklenen gol", "Olasılık", "Oran", "Değer", "Sonuç"], special_rows("IKIYARI_KG"))),
         ("gol6", "⚽ 6+ Gol",
          f"<p class='lead'>Maçta toplam 6 veya daha fazla gol (5.5 Üst). Taban oran {_p1(six.get('base'))}. "
          f"Geçmiş testte her gün en olası 5 maçta gerçekleşen {_p1(six.get('top5'))}, olasılığı ≥%15 olanlarda ~%17. "
          f"Yüksek oranlı, düşük olasılıklı bir bahistir.</p>"
-         + _table(["Saat", "Maç", "Beklenen gol", "Olasılık", "Oran (5.5 Üst)", "Değer"], special_rows("GOL6"))),
-        ("tum", "📋 Tüm Maçlar", _table(["Saat", "Maç", "Her bahis türünde en olası seçim"], all_rows, "wide")),
+         + _table(["Saat", "Maç", "Beklenen gol", "Olasılık", "Oran (5.5 Üst)", "Değer", "Sonuç"], special_rows("GOL6"))),
+        ("skor", "🎯 Skor",
+         "<p class='lead'>Seçilen maç skorlarının olasılığı (ev–deplasman). Her maçta en olası skor kalın. Tek bir skorun "
+         "tutma olasılığı doğası gereği düşüktür (genelde %5–15); oranlar Nesine maç skoru bülteninden. "
+         "Biten maçta gerçek skor son sütunda, tutan skorun yanında ✓ görünür.</p>"
+         + _table(["Saat", "Maç", "2-1", "1-2", "2-0", "1-0", "0-0", "Skor"], skor_rows)),
+        ("tum", "📋 Tüm Maçlar", _table(["Saat", "Maç", "Skor", "Her bahis türünde en olası seçim"], all_rows, "wide")),
+        ("dun", "🕘 Dün", yesterday_html(day)),
         ("perf", "📊 Performans", perf_html()),
     ]
     tabs = "".join(f"<a href='#{k}' data-t='{k}'>{t}</a>" for k, t, _ in sections)
@@ -216,13 +284,17 @@ td{{border-bottom:1px solid var(--line);padding:8px;vertical-align:middle}}td sm
 .bar{{position:relative;width:110px;height:20px;background:var(--line);border-radius:5px;overflow:hidden}}.bar i{{position:absolute;inset:0 auto 0 0}}
 .bar i.hi{{background:#2da44e55}}.bar i.mid{{background:#d4a72c55}}.bar i.lo{{background:#8c959f44}}.bar b{{position:relative;padding-left:7px;font-size:13px;line-height:20px}}
 .pos{{color:var(--pos);font-weight:600}}.neg{{color:var(--neg)}}.muted{{color:var(--muted)}}
+.mk{{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;font-weight:700;font-size:13px;margin-right:5px;color:#fff}}
+.mk.hit{{background:#1f9d55}}.mk.miss{{background:#d64545}}.mk.pend{{background:transparent;color:var(--muted);width:auto}}
+.chip.hitc{{border-color:#1f9d55;background:#1f9d5518}}.chip.missc{{border-color:#d64545;background:#d6454518}}
+.sum{{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 12px}}.sum div{{border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px}}
 .chip{{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 9px;margin:2px;font-size:12.5px;white-space:nowrap}}
 .note{{background:#fff4d6;color:#7a4b00;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px}}
 footer{{color:var(--muted);font-size:12px;max-width:1100px;margin:auto;padding:0 16px 30px}}footer a{{color:var(--muted)}}
 </style></head><body>
 <header><h1>⚽ PıccoloBet</h1><div class="day">Günün tahminleri — {dd}</div><div class="sub">{n_match} maç · güncellendi {now} (İstanbul) · olasılıklar garanti değildir</div>{note_html}</header>
 <nav><div>{tabs}</div></nav><main>{body}</main>
-<footer>Değer = olasılık × oran − 1 (⭐ pozitif). Oranlar Nesine bülteninden; "—" = bültende oran yok/kapalı.<br>
+<footer><span class='mk hit'>✓</span> tuttu · <span class='mk miss'>✗</span> tutmadı · ⏳ sonuç bekleniyor (sonuçlar ertesi gün işlenir).<br>Değer = olasılık × oran − 1 (⭐ pozitif). Oranlar Nesine bülteninden; "—" = bültende oran yok/kapalı.<br>
 Geçmiş günler: {arch_links}<br>Bu sayfa istatistiksel bir tahmin aracıdır, kazanç garantisi vermez. Bahis yalnızca yasal platformlarda ve kaybetmeyi göze alabileceğin miktarla oynanmalı.</footer>
 <script>
 const show=k=>{{document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===k));
@@ -231,7 +303,8 @@ addEventListener('hashchange',()=>show(location.hash.slice(1)||'guvenli'));show(
 </script></body></html>"""
     SITE.mkdir(exist_ok=True)
     (SITE / "arsiv").mkdir(exist_ok=True)
-    (SITE / "index.html").write_text(page, encoding="utf-8")
+    if write_index:
+        (SITE / "index.html").write_text(page, encoding="utf-8")
     (SITE / "arsiv" / f"{day}.html").write_text(page.replace("href='arsiv/", "href='"), encoding="utf-8")
     (SITE / ".nojekyll").write_text("")
     return str(SITE / "index.html")

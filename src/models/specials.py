@@ -19,6 +19,11 @@ from sklearn.linear_model import LogisticRegression
 from src.models.poisson import DixonColes, score_matrix
 
 CORNER_LINES = [7.5, 8.5, 9.5, 10.5, 11.5]
+SCORES = [(2, 1), (1, 2), (2, 0), (1, 0), (0, 0)]   # kullanıcının istediği maç skorları (ev-dep)
+
+
+def score_key(s) -> str:
+    return f"{s[0]}-{s[1]}"
 EPS = 1e-4
 
 
@@ -75,12 +80,15 @@ def raw_specials(lh_dc, la_dc, rho, lh_mk, la_mk, share1, corner_mu=None, corner
         lams.append((lh_mk, la_mk))
     lh = float(np.exp(np.mean([np.log(a) for a, _ in lams])))
     la = float(np.exp(np.mean([np.log(b) for _, b in lams])))
-    six = []
+    mats = []
     if lh_dc:
-        six.append(p_six_plus(score_matrix(lh_dc, la_dc, rho)))
+        mats.append(score_matrix(lh_dc, la_dc, rho))
     if lh_mk:
-        six.append(p_six_plus(score_matrix(lh_mk, la_mk, -0.05)))
-    out = {"bh": p_btts_both_halves(lh, la, share1), "six": float(np.mean(six)), "lh": lh, "la": la}
+        mats.append(score_matrix(lh_mk, la_mk, -0.05))
+    six = [p_six_plus(m) for m in mats]
+    scores = {score_key(sc): float(np.mean([m[sc] for m in mats])) for sc in SCORES}
+    out = {"bh": p_btts_both_halves(lh, la, share1), "six": float(np.mean(six)), "lh": lh, "la": la,
+           "scores": scores}
     if corner_mu:
         out["corner_mu"] = corner_mu
         out["corners"] = corner_over_probs(corner_mu, corner_disp)
@@ -135,6 +143,9 @@ class SpecialsCalibrator:
         for key in ("bh", "six"):
             d = bt.dropna(subset=[f"{key}_raw", f"{key}_hit"])
             self.models[key] = Platt().fit(d[f"{key}_raw"].to_numpy(), d[f"{key}_hit"].astype(int).to_numpy())
+        sc = score_long(bt)
+        if len(sc):
+            self.models["score"] = Platt().fit(sc["p_raw"].to_numpy(), sc["hit"].astype(int).to_numpy())
         c = corner_long(bt)
         if len(c):
             # Üst ve Alt olasılıkları birlikte (simetrik) kalibre edilir
@@ -160,6 +171,18 @@ class SpecialsCalibrator:
     def load(path):
         with open(path, "rb") as f:
             return pickle.load(f)
+
+
+def score_long(bt: pd.DataFrame, suffix: str = "_raw") -> pd.DataFrame:
+    rows = []
+    for sc in SCORES:
+        col = f"sc{sc[0]}{sc[1]}{suffix}"
+        if col not in bt:
+            continue
+        d = bt.dropna(subset=[col])
+        rows.append(pd.DataFrame({"match_id": d["match_id"], "date": d["date"], "score": score_key(sc),
+                                  "p_raw": d[col], "hit": d[f"sc{sc[0]}{sc[1]}_hit"]}))
+    return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
 
 
 def corner_long(bt: pd.DataFrame) -> pd.DataFrame:

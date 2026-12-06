@@ -15,8 +15,8 @@ from src.features.odds_features import devig_dict
 from src.fetch.history import load_matches
 from src.models.odds_implied import implied_lambdas
 from src.models.poisson import DixonColes
-from src.models.specials import (CORNER_LINES, SpecialsCalibrator, corner_long, first_half_share,
-                                 fit_corner_model, raw_specials)
+from src.models.specials import (CORNER_LINES, SCORES, SpecialsCalibrator, corner_long, first_half_share,
+                                 fit_corner_model, raw_specials, score_key, score_long)
 
 log = get_logger("specials_bt")
 START, EVAL = "2022-07-01", "2023-07-01"
@@ -63,6 +63,9 @@ def generate() -> pd.DataFrame:
                    "corners_total": (r.hc + r.ac) if pd.notna(r.hc) else np.nan}
             for L, p in sp.get("corners", {}).items():
                 row[f"c{int(L * 10)}_raw"] = p
+            for sc in SCORES:
+                row[f"sc{sc[0]}{sc[1]}_raw"] = sp["scores"][score_key(sc)]
+                row[f"sc{sc[0]}{sc[1]}_hit"] = int(r.fthg == sc[0] and r.ftag == sc[1])
             out.append(row)
         if i % 150 == 0:
             log.info("Özel backtest: %s (%d/%d)", d, i, len(days))
@@ -78,6 +81,10 @@ def walk_forward(bt: pd.DataFrame) -> pd.DataFrame:
         te = bt[bt["month"] == mo].copy()
         te["bh"] = cal.predict("bh", te["bh_raw"])
         te["six"] = cal.predict("six", te["six_raw"])
+        for sc in SCORES:
+            k = f"sc{sc[0]}{sc[1]}"
+            if f"{k}_raw" in te:
+                te[k] = cal.predict("score", te[f"{k}_raw"])
         for L in CORNER_LINES:
             col = f"c{int(L * 10)}_raw"
             if col in te:
@@ -147,6 +154,22 @@ def report(pred: pd.DataFrame) -> dict:
         L += [f"| {i} | {pct(r.lo)}–{pct(r.hi)} | {int(r.n)} | {pct(r.p)} | {pct(r.hit)} |" for i, r in g.iterrows()]
         summ[key] = {"base": float(d[base].mean()), "top5": float(top[base].mean()), "top5_p": float(top[key].mean()),
                      "top5_n": int(len(top)), "deciles": g.reset_index().astype(str).to_dict("records")}
+    # Maç skorları
+    sl = score_long(pred, suffix="")
+    if len(sl):
+        L += ["", "## Maç skoru (2-1, 1-2, 2-0, 1-0, 0-0)", "",
+              "| Skor | n | Ort. tahmin | Gerçekleşen | Maçın en olası skoru seçildiğinde (n / tuttu) |", "|---|---|---|---|---|"]
+        best = sl.loc[sl.groupby("match_id")["p_raw"].idxmax()]
+        summ["scores"] = {}
+        for sc, g in sl.groupby("score", sort=False):
+            b = best[best["score"] == sc]
+            L.append(f"| {sc} | {len(g)} | {pct(g['p_raw'].mean())} | {pct(g['hit'].mean())} | {len(b)} / {pct(b['hit'].mean()) if len(b) else '—'} |")
+            summ["scores"][sc] = {"p": float(g["p_raw"].mean()), "hit": float(g["hit"].mean())}
+        sb = sl.assign(b=pd.cut(sl["p_raw"], [0, .05, .08, .11, .14, .17, 1], right=False))
+        g = sb.groupby("b", observed=False).agg(n=("hit", "size"), p=("p_raw", "mean"), h=("hit", "mean"))
+        L += ["", "Tüm skor tahminlerinde kalibrasyon:", "", "| Olasılık | n | Ort. tahmin | Gerçekleşen |", "|---|---|---|---|"]
+        L += [f"| {i} | {int(r.n)} | {pct(r.p)} | {pct(r.h)} |" for i, r in g.iterrows() if r.n]
+        summ["score_best_hit"] = float(best["hit"].mean())
     out = REPORTS / "backtest"
     out.mkdir(exist_ok=True)
     (out / "ozel_bahisler.md").write_text("\n".join(L) + "\n", encoding="utf-8")

@@ -184,7 +184,14 @@ def run(day: str | None = None):
     md, htm = daily_report.build(picks, n, list(dict.fromkeys(notes)), day)   # 7) + 8)
     daily_report.write(md, htm, day)
     from src.report import site
-    step("Web sayfası", lambda: site.build(day, notes))
+
+    def _site():
+        for k in range(7, 0, -1):  # son 7 günün arşiv sayfalarını sonuç işaretleriyle yenile
+            d = (pd.Timestamp(day) - pd.Timedelta(days=k)).strftime("%Y-%m-%d")
+            if not pd.read_sql("SELECT 1 FROM predictions WHERE run_date=:d LIMIT 1", engine(), params={"d": d}).empty:
+                site.build(d, write_index=False)
+        site.build(day, notes)
+    step("Web sayfası", _site)
     if not picks.empty:
         send_telegram(daily_report.telegram_summary(picks, day, n))
     step("WhatsApp gönderimi", lambda: send_whatsapp(build_message(picks, day, n)))
