@@ -1,4 +1,6 @@
-# Günlük Futbol Tahmin Ajanı
+# PıccoloBet — Günlük Futbol Tahmin Ajanı
+
+**Sayfa:** https://oguzhanyilmazz22.github.io/piccolobet/ — her gün 12:00 (İstanbul) güncellenir.
 
 Her gün bültendeki maçları tarar; Dixon-Coles gol modeli, **açılış oranları** ve **geçmişte benzer
 oranla oynanmış maçların sonuçları** ile her maç × her bahis türü için en olası seçeneği ve
@@ -55,27 +57,32 @@ Komutlar:
 .venv/bin/python -m pytest -q tests               # birim testleri
 ```
 
-## Otomatik çalışma (Mac, launchd)
+## Otomatik çalışma (bulut — bilgisayar kapalıyken de)
 
-Proje `~/FutbolAjan` klasöründe (Masaüstündeki `FutbolAjan` bunun kısayolu; macOS arka plan
-görevlerinin Masaüstüne erişimini engellediği için taşındı). İki launchd görevi kurulu:
+GitHub Actions (`.github/workflows/`):
 
-| Görev | Zaman | Ne yapar |
+| İş akışı | Zaman (İstanbul) | Ne yapar |
 |---|---|---|
-| `com.futbolajan.daily` | her gün 09:00 | tam çalışma: sonuçlar, bülten, tahmin, rapor, WhatsApp |
-| `com.futbolajan.snapshot` | 12:00, 15:00, 18:00 | oran snapshot'ı (oran hareketi için) |
+| `daily.yml` | her gün 12:00 | tam çalışma: sonuçlar, bülten, tahmin, özel bahisler, sayfa yayını (GitHub Pages), WhatsApp |
+| `daily.yml` (snapshot) | 15:00, 18:00 | oran snapshot'ı (oran hareketi) |
+| `retrain.yml` | Pazartesi 05:00 | geçmişi güncelle, iki backtest'i çalıştır, modelleri yeniden eğit |
 
-Mac uykudaysa görev uyanınca çalışır; kapalıysa o günkü çalışma atlanır. Log: `logs/cron.log`.
+Bulutta football-data.co.uk erişilebilir olduğu için güncel sezonun korner / ilk yarı verisi oradan gelir;
+Nesine bülteni de bulutta açılıyor (açılmazsa football-data fikstürleri yedek). GitHub'ın zamanlanmış
+işleri yoğunlukta 5–30 dk gecikebilir. Elle çalıştırma: Actions → "PıccoloBet günlük" → Run workflow.
 
-```bash
-launchctl kickstart gui/$(id -u)/com.futbolajan.daily          # şimdi elle çalıştır
-launchctl bootout gui/$(id -u)/com.futbolajan.daily            # durdur (snapshot için de aynı)
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.futbolajan.daily.plist   # yeniden başlat
-```
+WhatsApp için depo ayarlarında (Settings → Secrets and variables → Actions) `WHATSAPP_PHONE` ve
+`CALLMEBOT_APIKEY` secret'larını ekle. Yerel Mac zamanlayıcısı kaldırıldı (`scripts/` altında yedek olarak duruyor).
 
-**WhatsApp:** callmebot.com'daki güncel bot numarasına WhatsApp'tan `I allow callmebot to send me messages`
-yaz, gelen anahtarı `.env` → `CALLMEBOT_APIKEY`, numaranı `WHATSAPP_PHONE=+905...` olarak gir.
-Test: `.venv/bin/python -m src.report.whatsapp --test`. Öneri kriterleri `config.yaml` → `whatsapp:`.
+## Özel bahisler
+
+| Sekme | Yöntem | Backtest (2023-08 → 2026-12) |
+|---|---|---|
+| Korner | Takım bazlı korner kazanma/yeme eğilimi (zaman ağırlıklı Poisson) + negatif binom; izotonik kalibrasyon; en fazla %87 | %75 dediğinde %77, %81 → %80, %87 → %85 |
+| İki yarıda KG | λ'lar ilk yarı payıyla bölünür, P(İY KG)×P(2Y KG); Platt kalibrasyonu | taban %5.7, en iyi %10'luk dilim %8.6 — zayıf ayırt etme |
+| 6+ gol | Dixon-Coles + piyasa skor matrisi, P(toplam≥6); Platt | taban %6.6, günün en olası 5 maçı %9.7, ≥%15 denenler ~%17 |
+
+Ayrıntı: `reports/backtest/ozel_bahisler.md`.
 
 ## Konfigürasyon (`config.yaml`)
 
