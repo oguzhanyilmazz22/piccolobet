@@ -37,3 +37,16 @@ COLLECT_LEAGUES = {
 FD_TO_LEAGUE = {v["fd"]: k for k, v in LEAGUES.items()}
 AF_TO_LEAGUE = {v["api_football"]: k for k, v in LEAGUES.items()}
 ODDSAPI_TO_LEAGUE = {v["odds_api"]: k for k, v in LEAGUES.items()}
+
+
+def active_leagues(cfg: dict) -> list[str]:
+    """Tahmin yapılan ligler: config'tekiler + veri toplanıp yeterli veriye ulaşan ligler (otomatik)."""
+    out = list(cfg["leagues"])
+    try:
+        from src.fetch.collect import progress
+        for lg, p in progress().items():
+            if p["hazir"] >= p["hedef"] and lg not in out:
+                out.append(lg)
+    except Exception:
+        pass
+    return out

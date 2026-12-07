@@ -74,7 +74,8 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     started = fx["kickoff_utc"].fillna("") <= now_utc
     if started.any():
         log.info("Başlamış %d maçın tahmini donduruldu", int(started.sum()))
-    fx = fx[~started & fx["league"].isin(cfg["leagues"])]   # veri toplanan ligler tahmine girmez
+    from src.leagues import active_leagues
+    fx = fx[~started & fx["league"].isin(active_leagues(cfg))]   # yeterli veriye ulaşmamış toplanan ligler girmez
     if fx.empty:
         return pd.DataFrame(), 0
     from src.fetch.odds import odds_for

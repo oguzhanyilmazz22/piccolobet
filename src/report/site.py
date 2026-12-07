@@ -362,16 +362,6 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
         return [[E(r.time), _match(r), f"{json.loads(r.extra).get('xg', '—')}", _bar(r.prob, cap=.3), _o(r.odds), _v(r.value),
                  _mark(r.hit, _score(r), getattr(r, 'fstatus', None))] for r in d.head(20).itertuples()] if not d.empty else []
 
-    # Her iki yarıda KG olmaz = 1 - P(iki yarıda KG var)
-    kgyok_rows = []
-    if not sp.empty and (sp["kind"] == "IKIYARI_KG").any():
-        d = sp[sp["kind"] == "IKIYARI_KG"].copy()
-        d["p_yok"] = 1 - d["prob"]
-        d["hit_yok"] = d["hit"].map(lambda h: None if pd.isna(h) else 1 - int(h))
-        for r in d.sort_values("p_yok", ascending=False).itertuples():
-            kgyok_rows.append([E(r.time), _match(r), f"{json.loads(r.extra).get('xg', '—')}", _bar(r.p_yok),
-                               _mark(r.hit_yok, _score(r), getattr(r, 'fstatus', None))])
-
     # İY/MS: her maç için 1/2, 2/1, 1/0, 2/0, 0/0
     hf_rows = []
     if not sp.empty and (sp["kind"] == "IYMS").any():
@@ -401,7 +391,6 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
                              for r in g.sort_values("prob", ascending=False).itertuples())
             all_rows.append([E(t), _match(g.iloc[0]), _mark(None) if _score(g.iloc[0]) is None else f"<b>{_score(g.iloc[0])}</b>", cells])
 
-    veri_html = no_data_html(day)
     bh, six = ss.get("bh", {}), ss.get("six", {})
     now = datetime.now(tz).strftime("%d.%m.%Y %H:%M")
     dd = datetime.strptime(day, "%Y-%m-%d").strftime("%d.%m.%Y")
@@ -435,12 +424,6 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
          f"{_p1(bh.get('base'))}'inde oldu. Model en olası maçları bulmakta zorlanıyor (en iyi %10'luk dilimde gerçekleşen ~%8.6). "
          f"Liste en olası maçları gösterir; olasılıklar düşüktür.</p>"
          + _table(["Saat", "Maç", "Beklenen gol", "Olasılık", "Oran", "Değer", "Sonuç"], special_rows("IKIYARI_KG"))),
-        ("kgyok", "🚫 İki Yarıda KG Olmaz",
-         f"<p class='lead'>İki yarının <b>en az birinde</b> karşılıklı gol olmaması (\"her iki yarıda KG var\"ın tersi). "
-         f"Çok yüksek olasılıklı bir sonuçtur: geçmişte maçların ~%{100 * (1 - (bh.get('base') or 0.057)):.0f}'inde gerçekleşti. "
-         "Liste en olası maçtan başlar; düşük gol beklentili, temkinli maçlar üsttedir. Nesine bu seçeneği genelde ayrı bir bahis "
-         "olarak açmaz ya da çok düşük oranla açar.</p>"
-         + _table(["Saat", "Maç", "Beklenen gol", "Olasılık", "Sonuç"], kgyok_rows)),
         ("gol6", "⚽ 6+ Gol",
          f"<p class='lead'>Maçta toplam 6 veya daha fazla gol (5.5 Üst). Taban oran {_p1(six.get('base'))}. "
          f"Geçmiş testte her gün en olası 5 maçta gerçekleşen {_p1(six.get('top5'))}, olasılığı ≥%15 olanlarda ~%17. "
@@ -453,7 +436,6 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
          "en olası %10'luk dilimde ~%4. Liste dönüş olasılığına göre sıralı.</p>"
          + _table(["Saat", "Maç", "1/2", "2/1", "1/0", "2/0", "0/0", "Skor"], hf_rows)),
         ("tum", "📋 Tüm Maçlar", _table(["Saat", "Maç", "Skor", "Her bahis türünde en olası seçim"], all_rows, "wide")),
-        ("veri", "📥 Veri Yetersiz", veri_html),
         ("dun", "🕘 Dün", yesterday_html(day)),
         ("perf", "📊 Performans", perf_html()),
     ]

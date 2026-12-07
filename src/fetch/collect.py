@@ -62,3 +62,27 @@ def progress() -> dict[str, dict]:
         done = int(((d["status"] == "FT") & (d["has_odds"] == 1)).sum())
         out[lg] = {"toplanan": int(len(d)), "hazir": done, "hedef": target}
     return out
+
+
+def collected_matches() -> pd.DataFrame:
+    """Veri toplanan liglerin sonuçlanmış maçları, geçmiş veri (matches) biçiminde.
+    Açılış oranı = maçın ilk oran snapshot'ı. Yeterli veri birikince bu maçlarla model kurulur."""
+    q = """SELECT f.fixture_id, f.league, f.date, f.time, f.home, f.away, f.fthg, f.ftag FROM fixtures f
+           WHERE f.status='FT' AND f.fthg IS NOT NULL AND f.league IN (%s)""" % ",".join(f"'{k}'" for k in COLLECT_LEAGUES)
+    fx = pd.read_sql(q, engine())
+    if fx.empty:
+        return fx
+    od = pd.read_sql("SELECT fixture_id, taken_at, market, outcome, odds FROM odds_snapshots WHERE fixture_id IN (%s) "
+                     "AND market IN ('MS','O25')" % ",".join("'" + f.replace("'", "''") + "'" for f in fx["fixture_id"]), engine())
+    first = od.sort_values("taken_at").groupby(["fixture_id", "market", "outcome"])["odds"].first().unstack([1, 2])
+    get = lambda m, o: first[(m, o)] if (m, o) in first.columns else pd.Series(dtype=float)
+    fx = fx.set_index("fixture_id")
+    for col, (m, o) in {"o_h": ("MS", "1"), "o_d": ("MS", "X"), "o_a": ("MS", "2"),
+                        "o_over25": ("O25", "Üst"), "o_under25": ("O25", "Alt")}.items():
+        fx[col] = get(m, o).reindex(fx.index)
+    from src.fetch.history import season_label
+    d = pd.to_datetime(fx["date"])
+    fx["season"] = (d.dt.year.where(d.dt.month >= 7, d.dt.year - 1)).map(season_label)
+    fx["source"] = "veri-toplama(nesine)"
+    fx["_prio"] = 3
+    return fx.reset_index(drop=True)

@@ -233,7 +233,13 @@ def build(first_season: int | None = None) -> pd.DataFrame:
     cur = load_current_results(leagues, matcher)
     if matcher.unmatched:
         log.warning("Eşleşmeyen takımlar (data/team_aliases.yaml'a eklenebilir): %s", sorted(matcher.unmatched))
-    df = pd.concat([fd, base, cur], ignore_index=True)
+    try:   # veri toplanan liglerin biriken maçları (yeterli veriye ulaşınca model bunlarla kurulur)
+        from src.fetch.collect import collected_matches
+        col = collected_matches()
+    except Exception as e:
+        log.warning("Veri toplama maçları eklenemedi: %s", e)
+        col = pd.DataFrame()
+    df = pd.concat([fd, base, cur, col], ignore_index=True)
     df = _drop_shifted_duplicates(df)
     df["match_id"] = df["league"] + "|" + df["date"] + "|" + df["home"] + "|" + df["away"]
     # Aynı maç birden çok kaynakta: öncelik football-data > xgabora > wikipedia; eksik alanlar
