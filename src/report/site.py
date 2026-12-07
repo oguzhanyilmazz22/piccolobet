@@ -45,9 +45,11 @@ def _bar(p, cap=1.0):
     return f"<div class='bar'><i class='{tone}' style='width:{w:.0f}%'></i><b>{_p(p)}</b></div>"
 
 
-def _mark(hit, score=None):
-    """Sonuç işareti: yeşil ✓ tuttu, kırmızı ✗ tutmadı, gri ⏳ sonuç bekleniyor."""
+def _mark(hit, score=None, status=None):
+    """Sonuç işareti: yeşil ✓ tuttu, kırmızı ✗ tutmadı, gri ⏳ sonuç bekleniyor, ↷ ertelendi."""
     sc = f"<small>{E(score)}</small>" if score else ""
+    if status == "ERT":
+        return "<span class='mk pend' title='Maç ertelendi'>↷</span><small>ertelendi</small>"
     if hit is None or (isinstance(hit, float) and pd.isna(hit)):
         return f"<span class='mk pend' title='Sonuç bekleniyor'>⏳</span>{sc}"
     if int(hit) == 1:
@@ -78,9 +80,9 @@ def _match(r):
 
 def load_day(day):
     eng = engine()
-    pk = pd.read_sql("SELECT p.*, f.time, f.fthg, f.ftag FROM predictions p JOIN fixtures f USING(fixture_id) "
+    pk = pd.read_sql("SELECT p.*, f.time, f.fthg, f.ftag, f.status AS fstatus FROM predictions p JOIN fixtures f USING(fixture_id) "
                      "WHERE p.run_date=:d AND p.is_pick=1", eng, params={"d": day})
-    sp = pd.read_sql("SELECT s.*, f.time, f.fthg, f.ftag FROM special_predictions s JOIN fixtures f USING(fixture_id) "
+    sp = pd.read_sql("SELECT s.*, f.time, f.fthg, f.ftag, f.status AS fstatus FROM special_predictions s JOIN fixtures f USING(fixture_id) "
                      "WHERE s.run_date=:d", eng, params={"d": day})
     return pk, sp
 
@@ -95,51 +97,72 @@ def best_corner(sp: pd.DataFrame, need_odds=True) -> pd.DataFrame:
 
 
 def perf_html() -> str:
+    """Sade performans özeti: kartlar + gün gün tablo; ayrıntılar katlanır bölümde."""
+    from src import coupons as C
+    from src.models import banko as BK
     eng = engine()
-    out = []
     pk = pd.read_sql("SELECT run_date, market, prob, p_dc, p_odds, p_sim, hit FROM predictions WHERE is_pick=1 AND hit IS NOT NULL", eng)
-    sp = pd.read_sql("SELECT run_date, kind, selection, prob, odds, hit FROM special_predictions WHERE hit IS NOT NULL", eng)
-    if pk.empty and sp.empty:
-        out.append("<p class='muted'>Henüz sonuçlanmış canlı tahmin yok. İlk sonuçlar ertesi sabah işlenir.</p>")
+    cut30 = (pd.Timestamp.today().normalize() - pd.Timedelta(days=30)).strftime("%Y-%m-%d")
+    try:
+        cps = pd.read_sql("SELECT * FROM coupons WHERE date >= :d ORDER BY date", eng, params={"d": cut30})
+    except Exception:
+        cps = pd.DataFrame()
+
+    def rate(d):
+        return (int(d["hit"].sum()), len(d)) if len(d) else (0, 0)
+
+    def card(title, won, n, note=""):
+        pct = f"%{100 * won / n:.0f}" if n else "—"
+        return (f"<div style='min-width:180px;flex:1'><small class='muted'>{title}</small><br>"
+                f"<span style='font-size:26px;font-weight:700'>{pct}</span><br><small>{won} / {n} tuttu{note}</small></div>")
+
+    p30 = pk[pk["run_date"] >= cut30]
+    bk = p30[BK.mask(p30)] if len(p30) else p30
+    hi = p30[p30["prob"] >= .75]
+    cst = [(r.date, r.type, C.status(json.loads(r.legs), r.type)[0]) for r in cps.itertuples()] if len(cps) else []
+    cdone = [x for x in cst if x[2] != "açık"]
+    out = ["<p class='lead'>Son 30 günün canlı sonuçları (maç öncesi verilen tahminler, gerçek skorlarla).</p><div class='sum'>",
+           card("✅ Banko seçimler", *rate(bk)), card("🛡️ Olasılığı %75+ seçimler", *rate(hi)),
+           card("🎟️ Kuponlar", sum(x[2] == "kazandı" for x in cdone), len(cdone)), card("📋 Tüm seçimler", *rate(p30)), "</div>"]
+
+    # Gün gün (son 7 gün)
+    days = sorted(set(pk["run_date"]) | {x[0] for x in cst}, reverse=True)[:7]
+    rows = []
+    icon = {"kazandı": "<span class='mk hit'>✓</span>", "kaybetti": "<span class='mk miss'>✗</span>", "açık": "⏳"}
+    for d in days:
+        a = pk[pk["run_date"] == d]
+        b = a[BK.mask(a)] if len(a) else a
+        h = a[a["prob"] >= .75]
+        f = lambda x: f"{int(x['hit'].sum())}/{len(x)}" if len(x) else "—"
+        kup = " ".join(f"{icon[st]}<small>{C.TYPES.get(t, t).split()[0]}</small>" for dd, t, st in cst if dd == d) or "—"
+        rows.append([pd.Timestamp(d).strftime("%d.%m"), f(b), f(h), f(a), kup])
+    if rows:
+        out.append("<h4>Gün gün</h4>" + _table(["Gün", "✅ Banko", "🛡️ %75+", "📋 Tümü", "🎟️ Kuponlar"], rows))
     else:
-        rows = []
-        for days, lab in ((1, "Dün"), (7, "Son 7 gün"), (30, "Son 30 gün"), (3650, "Tümü")):
-            cut = (pd.Timestamp.today().normalize() - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
-            a = pk[pk["run_date"] >= cut]
-            g = a[a["prob"] >= .75]
-            from src.models import banko as BK
-            bb = a[BK.mask(a)] if len(a) else a
-            c = sp[(sp["run_date"] >= cut) & (sp["kind"] == "KORNER")]
-            c = c.loc[c.groupby(["run_date", "selection"])["prob"].idxmax()] if False else c
-            rows.append([lab, f"{len(bb)} / {_p(bb['hit'].mean()) if len(bb) else '—'}",
-                         f"{len(g)} / {_p(g['hit'].mean()) if len(g) else '—'}",
-                         f"{len(a)} / {_p(a['hit'].mean()) if len(a) else '—'}"])
-        out.append(_table(["Dönem", "✅ Banko (n / tuttu)", "Olasılık ≥%75 (n / tuttu)", "Tüm seçimler (n / tuttu)"], rows))
-        if not pk.empty:
-            pk["bin"] = pd.cut(pk["prob"], [0, .5, .6, .7, .8, .9, 1.01], right=False,
-                               labels=["<%50", "%50–60", "%60–70", "%70–80", "%80–90", "%90+"])
-            b = pk.groupby("bin", observed=False).agg(n=("hit", "size"), h=("hit", "mean"))
-            out.append("<h4>Canlı kalibrasyon (model dedi → gerçekleşen)</h4>")
-            out.append(_table(["Model dedi", "n", "Gerçekleşen"], [[i, int(r.n), _p1(r.h)] for i, r in b.iterrows() if r.n]))
-        if not sp.empty:
-            g = sp.groupby("kind").agg(n=("hit", "size"), p=("prob", "mean"), h=("hit", "mean"))
-            out.append("<h4>Özel bahisler (tüm kayıtlı seçenekler)</h4>")
-            out.append(_table(["Tür", "n", "Ort. tahmin", "Gerçekleşen"], [[MK.get(i, i), int(r.n), _p1(r.p), _p1(r.h)] for i, r in g.iterrows()]))
+        out.append("<p class='muted'>Henüz sonuçlanmış tahmin yok; ilk sonuçlar ertesi gün işlenir.</p>")
+
+    # Geçmiş test özeti (tek cümle)
+    bst = BK.load_stats()
+    if bst.get("tümü", {}).get("hit"):
+        out.append(f"<p class='muted'>Geçmiş testte (2023–2026, geleceği görmeden): Banko seçimlerin <b>{_p1(bst['tümü']['hit'])}</b>'i tuttu. "
+                   "Model \"%X\" dediğinde gerçekleşen oran genelde %X'e çok yakın (aşağıdaki ayrıntıda).</p>")
+
+    # Ayrıntılar (katlanır)
+    det = []
+    if len(pk):
+        pk2 = pk.assign(bin=pd.cut(pk["prob"], [0, .5, .6, .7, .8, .9, 1.01], right=False,
+                                   labels=["<%50", "%50–60", "%60–70", "%70–80", "%80–90", "%90+"]))
+        g = pk2.groupby("bin", observed=False).agg(n=("hit", "size"), h=("hit", "mean"))
+        det.append("<h4>Canlı: model dedi → gerçekleşen</h4>" + _table(["Model dedi", "n", "Gerçekleşen"],
+                   [[i, int(r.n), _p1(r.h)] for i, r in g.iterrows() if r.n]))
     bs = MODELS_DIR / "backtest_summary.json"
     if bs.exists():
-        s = json.loads(bs.read_text())
-        out.append(f"<h4>Backtest (geçmiş test, {s['period'][0]} → {s['period'][1]}, {s['n_matches']:,} maç)</h4>".replace(",", "."))
-        out.append(_table(["Model dedi", "Tahmin", "Gerçekleşen"],
-                          [[r["bin"], f"{int(float(r['n'])):,}".replace(",", "."), _p1(float(r["hit"]))] for r in s["by_bin"] if float(r["n"]) > 0]))
-    ss = MODELS_DIR / "specials_summary.json"
-    if ss.exists():
-        s = json.loads(ss.read_text())
-        rows = [[f"Korner {r['bin']}", r["n"], _p1(float(r["p"])) if r["p"] != "nan" else "—", _p1(float(r["hit"])) if r["hit"] != "nan" else "—"]
-                for r in s.get("corner_bins", []) if r["n"] not in ("0",)]
-        out.append("<h4>Backtest — korner (en olası seçenek)</h4>")
-        out.append(_table(["Model dedi", "n", "Ort. tahmin", "Gerçekleşen"], rows))
+        s2 = json.loads(bs.read_text())
+        det.append("<h4>Geçmiş test: model dedi → gerçekleşen</h4>" + _table(["Model dedi", "Tahmin", "Gerçekleşen"],
+                   [[r["bin"], f"{int(float(r['n'])):,}".replace(",", "."), _p1(float(r["hit"]))] for r in s2["by_bin"] if float(r["n"]) > 0]))
+    if det:
+        out.append("<details><summary><b>Ayrıntılı kalibrasyon tabloları</b></summary>" + "".join(det) + "</details>")
     return "".join(out)
-
 
 def yesterday_html(day: str) -> str:
     """Bir önceki günün tahminleri: sonuç işaretleri ve özet."""
@@ -158,7 +181,7 @@ def yesterday_html(day: str) -> str:
     sumh = "<div class='sum'>" + box("✅ Banko", pk[BK.mask(pk)]) + box("Güvenli (≥%75)", safe) + box("Tüm seçimler", pk) + (box("Korner", bc) if len(bc) else "") + "</div>"
     rows = []
     for r in pk.sort_values("prob", ascending=False).itertuples():
-        rows.append([E(r.time), _match(r), MK[r.market], f"<b>{E(r.outcome)}</b>", _p(r.prob), _o(r.cur_odds), _mark(r.hit, _score(r))])
+        rows.append([E(r.time), _match(r), MK[r.market], f"<b>{E(r.outcome)}</b>", _p(r.prob), _o(r.cur_odds), _mark(r.hit, _score(r), getattr(r, 'fstatus', None))])
     for r in (bc.itertuples() if len(bc) else []):
         rows.append([E(r.time), _match(r), MK["KORNER"], f"<b>{E(r.selection)}</b>", _p(r.prob), _o(r.odds), _mark(r.hit)])
     return (head + sumh + "<h4>Dünün kuponları</h4>" + coupons_html(prev, compact=True)
@@ -213,7 +236,7 @@ def coupons_html(day: str, compact: bool = False) -> str:
             oc = l["outcome"].replace("X", "0") if l["market"] == "IYMS" else l["outcome"]
             rows.append([E(l["time"]), f"<b>{E(l['home'])} – {E(l['away'])}</b><br><small>{E(l['league'])}</small>",
                          MK.get(l["market"], l["market"]), f"<b>{E(oc)}</b>", _p(l["prob"]) if l["prob"] >= .1 else _p1(l["prob"]),
-                         _o(l["odds"]), _mark(h)])
+                         _o(l["odds"]), _mark(None if h == "E" else h, None, "ERT" if h == "E" else None)])
         out.append(_table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows) + "</div>")
     if not compact:
         out.append("<p class='muted'><small>🛡️ 1.50: 2–3 maç, oran 1.50–1.65 · 🎯 Karışık: oran 8–10, maç sayısı serbest, tutma olasılığı "
@@ -238,7 +261,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
         safe = pd.concat([safe, bc.rename(columns={"selection": "sel", "kind": "market"})[safe.columns]], ignore_index=True)
     if not safe.empty:
         safe = safe[(safe["prob"] >= .75) & safe["odds"].notna()].sort_values("prob", ascending=False)
-    safe_rows = [[E(r.time), _match(r), MK[r.market], f"<b>{E(r.sel)}</b>", _bar(r.prob), _o(r.odds), _v(r.value), _mark(r.hit, _score(r))]
+    safe_rows = [[E(r.time), _match(r), MK[r.market], f"<b>{E(r.sel)}</b>", _bar(r.prob), _o(r.odds), _v(r.value), _mark(r.hit, _score(r), getattr(r, 'fstatus', None))]
                  for r in safe.head(30).itertuples()] if not safe.empty else []
 
     # 2) Korner
@@ -254,7 +277,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
             alt = b.iloc[1:3]
             more = ", ".join(f"{E(x.selection)} {_p(x.prob)} @{_o(x.odds)}" for x in alt.itertuples())
             crn_rows.append((top["prob"], [E(r0["time"]), _match(r0), f"{exp}", f"<b>{E(top['selection'])}</b>",
-                                           _bar(top["prob"]), _o(top["odds"]), _v(top["value"]), _mark(top["hit"]),
+                                           _bar(top["prob"]), _o(top["odds"]), _v(top["value"]), _mark(top["hit"], None, top.get("fstatus")),
                                            f"<small>{more}</small>"]))
         crn_rows = [r for _, r in sorted(crn_rows, key=lambda x: -x[0])]
 
@@ -262,7 +285,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
     def special_rows(kind):
         d = sp[sp["kind"] == kind].sort_values("prob", ascending=False) if not sp.empty else pd.DataFrame()
         return [[E(r.time), _match(r), f"{json.loads(r.extra).get('xg', '—')}", _bar(r.prob, cap=.3), _o(r.odds), _v(r.value),
-                 _mark(r.hit, _score(r))] for r in d.head(20).itertuples()] if not d.empty else []
+                 _mark(r.hit, _score(r), getattr(r, 'fstatus', None))] for r in d.head(20).itertuples()] if not d.empty else []
 
     # Her iki yarıda KG olmaz = 1 - P(iki yarıda KG var)
     kgyok_rows = []
@@ -272,7 +295,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
         d["hit_yok"] = d["hit"].map(lambda h: None if pd.isna(h) else 1 - int(h))
         for r in d.sort_values("p_yok", ascending=False).itertuples():
             kgyok_rows.append([E(r.time), _match(r), f"{json.loads(r.extra).get('xg', '—')}", _bar(r.p_yok),
-                               _mark(r.hit_yok, _score(r))])
+                               _mark(r.hit_yok, _score(r), getattr(r, 'fstatus', None))])
 
     # İY/MS: her maç için 1/2, 2/1, 1/0, 2/0, 0/0
     hf_rows = []
@@ -310,7 +333,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
     from src.models import banko as BK
     bst = BK.load_stats()
     bk = pk[BK.mask(pk)].sort_values("prob", ascending=False) if not pk.empty else pk
-    bk_rows = [[E(r.time), _match(r), MK[r.market], f"<b>{E(r.outcome)}</b>", _bar(r.prob), _o(r.cur_odds), _mark(r.hit, _score(r))]
+    bk_rows = [[E(r.time), _match(r), MK[r.market], f"<b>{E(r.outcome)}</b>", _bar(r.prob), _o(r.cur_odds), _mark(r.hit, _score(r), getattr(r, 'fstatus', None))]
                for r in bk.itertuples()] if len(bk) else []
     te, al = bst.get("test", {}), bst.get("tümü", {})
     rule = bst.get("rule", BK.cfg())
@@ -382,6 +405,7 @@ td{{border-bottom:1px solid var(--line);padding:8px;vertical-align:middle}}td sm
 .mk.hit{{background:#1f9d55}}.mk.miss{{background:#d64545}}.mk.pend{{background:transparent;color:var(--muted);width:auto}}
 .chip.hitc{{border-color:#1f9d55;background:#1f9d5518}}.chip.missc{{border-color:#d64545;background:#d6454518}}
 .sum{{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 12px}}.sum div{{border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px}}
+details{{margin-top:14px}}summary{{cursor:pointer;color:var(--acc)}}
 .cp{{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:12px 0}}.cph{{margin-bottom:6px;font-size:14.5px}}
 .chip{{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 9px;margin:2px;font-size:12.5px;white-space:nowrap}}
 .note{{background:#fff4d6;color:#7a4b00;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px}}
@@ -389,7 +413,8 @@ footer{{color:var(--muted);font-size:12px;max-width:1100px;margin:auto;padding:0
 </style></head><body>
 <header><h1>⚽ PiccoloBet</h1><div class="day">Günün tahminleri — {dd}</div><div class="sub">{n_match} maç · güncellendi {now} (İstanbul) · olasılıklar garanti değildir</div>{note_html}</header>
 <nav><div>{tabs}</div></nav><main>{body}</main>
-<footer><span class='mk hit'>✓</span> tuttu · <span class='mk miss'>✗</span> tutmadı · ⏳ sonuç bekleniyor (sonuçlar ertesi gün işlenir).<br>Değer = olasılık × oran − 1 (⭐ pozitif). Oranlar Nesine bülteninden; "—" = bültende oran yok/kapalı.<br>
+<footer><span class='mk hit'>✓</span> tuttu · <span class='mk miss'>✗</span> tutmadı · ⏳ sonuç bekleniyor · ↷ ertelendi. Skorlar ertesi gün işlenir;
+korner, İY/MS ve iki yarı KG sonuçları ilk yarı/korner verisi gerektirdiği için maçtan 1–3 gün sonra işlenir.<br>Değer = olasılık × oran − 1 (⭐ pozitif). Oranlar Nesine bülteninden; "—" = bültende oran yok/kapalı.<br>
 Geçmiş günler: {arch_links}<br>Bu sayfa istatistiksel bir tahmin aracıdır, kazanç garantisi vermez. Bahis yalnızca yasal platformlarda ve kaybetmeyi göze alabileceğin miktarla oynanmalı.</footer>
 <script>
 const show=k=>{{document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===k));

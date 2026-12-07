@@ -186,7 +186,11 @@ def build(day: str, now_utc: str | None = None):
     log.info("Kuponlar güncellendi: %s", day)
 
 
-def leg_hit(leg) -> int | None:
+def leg_hit(leg) -> int | str | None:
+    """1 tuttu, 0 tutmadı, None bekliyor, 'E' ertelendi (oran 1.00 sayılır)."""
+    st = pd.read_sql("SELECT status FROM fixtures WHERE fixture_id=:f", engine(), params={"f": leg["fixture_id"]})
+    if not st.empty and st["status"].iloc[0] == "ERT":
+        return "E"
     if leg["src"] == "P":
         q = "SELECT hit FROM predictions WHERE fixture_id=:f AND market=:m AND outcome=:o"
     else:
@@ -208,8 +212,8 @@ def load(day: str) -> pd.DataFrame:
 
 def status(legs: list[dict], ctype: str = "") -> tuple[str, list]:
     hits = [leg_hit(l) for l in legs]
-    if ctype == "surpriz":   # sistem 3-4-5-6: en az 3 tutan kazandırır
-        won, lost = sum(h == 1 for h in hits), sum(h == 0 for h in hits)
+    if ctype == "surpriz":   # sistem 3-4-5-6: en az 3 tutan kazandırır (ertelenen = tuttu sayılır, oran 1.00)
+        won, lost = sum(h in (1, "E") for h in hits), sum(h == 0 for h in hits)
         if won >= 3:
             return "kazandı", hits
         if len(hits) - lost < 3:
@@ -217,6 +221,6 @@ def status(legs: list[dict], ctype: str = "") -> tuple[str, list]:
         return "açık", hits
     if any(h == 0 for h in hits):
         return "kaybetti", hits
-    if all(h == 1 for h in hits):
+    if all(h in (1, "E") for h in hits):
         return "kazandı", hits
     return "açık", hits

@@ -24,7 +24,7 @@ def settle_predictions() -> int:
     if pend.empty:
         return 0
     res = pd.read_sql("SELECT league, date, home, away, fthg, ftag FROM matches WHERE fthg IS NOT NULL "
-                      "AND date >= :d", engine(), params={"d": pend["date"].min()})
+                      "AND date >= :d", engine(), params={"d": (pd.Timestamp(pend["date"].min()) - pd.Timedelta(days=3)).strftime("%Y-%m-%d")})
     n = 0
     now = datetime.now().isoformat(timespec="seconds")
     for r in pend.itertuples():
@@ -47,7 +47,36 @@ def settle_predictions() -> int:
                     {"h": hit, "t": now, "f": r.fixture_id, "m": p.market, "o": p.outcome})
         n += 1
     log.info("Sonuçlandırılan maç: %d", n)
+    mark_postponed()
     settle_specials()
+    return n
+
+
+def mark_postponed() -> int:
+    """Tarihi geçmiş ve Wikipedia'da ertelendi görünen maçları 'ERT' olarak işaretle."""
+    from src.fetch.history import season_start_year
+    from src.fetch.results_wiki import postponed
+    from src.teams import TeamMatcher
+    today = datetime.now().strftime("%Y-%m-%d")
+    pend = pd.read_sql("SELECT fixture_id, league, home_fd, away_fd FROM fixtures WHERE status='NS' AND date < :t",
+                       engine(), params={"t": today})
+    if pend.empty:
+        return 0
+    known = pd.read_sql("SELECT league, home FROM matches", engine()).groupby("league")["home"].apply(lambda s: sorted(set(s))).to_dict()
+    m = TeamMatcher(known)
+    n = 0
+    for lg, g in pend.groupby("league"):
+        try:
+            pp = {(m.match(lg, h, add_new=True), m.match(lg, a, add_new=True)) for h, a in postponed(lg, season_start_year())}
+        except Exception as e:
+            log.warning("Erteleme bilgisi alınamadı %s: %s", lg, e)
+            continue
+        for r in g.itertuples():
+            if (r.home_fd, r.away_fd) in pp:
+                execute("UPDATE fixtures SET status='ERT' WHERE fixture_id=:f", {"f": r.fixture_id})
+                n += 1
+    if n:
+        log.info("Ertelenen maç: %d", n)
     return n
 
 
@@ -59,7 +88,7 @@ def settle_specials() -> int:
     if pend.empty:
         return 0
     res = pd.read_sql("SELECT * FROM matches WHERE fthg IS NOT NULL AND date >= :d", engine(),
-                      params={"d": pend["date"].min()})
+                      params={"d": (pd.Timestamp(pend["date"].min()) - pd.Timedelta(days=3)).strftime("%Y-%m-%d")})
     n = 0
     now = datetime.now().isoformat(timespec="seconds")
     for r in pend.itertuples():

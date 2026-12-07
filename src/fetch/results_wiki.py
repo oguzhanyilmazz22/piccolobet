@@ -118,3 +118,21 @@ def fetch_league(league: str, season_start: int) -> tuple[list[tuple[str, str, i
                 break
     log.info("Wikipedia %s: %d sonuç (güncelleme %s)", league, len(res), upd)
     return res, upd
+
+
+def postponed(league: str, season_start: int) -> list[tuple[str, str]]:
+    """Wikipedia matrisinde tarihi üstü çizili (<s>...</s>) maçlar = ertelendi."""
+    title = PAGES[league].format(y=season_start, y2=f"{(season_start + 1) % 100:02d}")
+    texts = [_wikitext(title)]
+    for t in dict.fromkeys(re.findall(r"\{\{\s*([^{}|\n]*?(?:results|table)[^{}|\n]*?)\s*[|}]", texts[0])):
+        texts.append(_wikitext(f"Template:{t}"))
+    out = []
+    for w in texts:
+        names = {}
+        for m in re.finditer(r"\|\s*name_([^\W_]+)\s*=\s*([^\n]*?)(?=\n|\|\s*\w+_|\s*$)", w):
+            names.setdefault(m.group(1), _clean_name(m.group(2)))
+        for m in re.finditer(r"\|\s*match_([^\W_]+)_([^\W_]+)\s*=([^\n]*)", w):
+            h, a, val = m.groups()
+            if "<s>" in val and h in names and a in names:
+                out.append((names[h], names[a]))
+    return out
