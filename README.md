@@ -1,4 +1,4 @@
-# PıccoloBet — Günlük Futbol Tahmin Ajanı
+# PiccoloBet — Günlük Futbol Tahmin Ajanı
 
 **Sayfa:** https://piccolobet.github.io/ — 6 saatte bir (00:00, 06:00, 12:00, 18:00 İstanbul) güncellenir.
 
@@ -68,7 +68,7 @@ GitHub Actions (`.github/workflows/`):
 
 Bulutta football-data.co.uk erişilebilir olduğu için güncel sezonun korner / ilk yarı verisi oradan gelir;
 Nesine bülteni de bulutta açılıyor (açılmazsa football-data fikstürleri yedek). GitHub'ın zamanlanmış
-işleri yoğunlukta 5–30 dk gecikebilir. Elle çalıştırma: Actions → "PıccoloBet günlük" → Run workflow.
+işleri yoğunlukta 5–30 dk gecikebilir. Elle çalıştırma: Actions → "PiccoloBet günlük" → Run workflow.
 
 `CALLMEBOT_APIKEY` secret'larını ekle. Yerel Mac zamanlayıcısı kaldırıldı (`scripts/` altında yedek olarak duruyor).
 

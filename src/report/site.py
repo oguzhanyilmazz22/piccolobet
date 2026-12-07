@@ -264,6 +264,16 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
         return [[E(r.time), _match(r), f"{json.loads(r.extra).get('xg', '—')}", _bar(r.prob, cap=.3), _o(r.odds), _v(r.value),
                  _mark(r.hit, _score(r))] for r in d.head(20).itertuples()] if not d.empty else []
 
+    # Her iki yarıda KG olmaz = 1 - P(iki yarıda KG var)
+    kgyok_rows = []
+    if not sp.empty and (sp["kind"] == "IKIYARI_KG").any():
+        d = sp[sp["kind"] == "IKIYARI_KG"].copy()
+        d["p_yok"] = 1 - d["prob"]
+        d["hit_yok"] = d["hit"].map(lambda h: None if pd.isna(h) else 1 - int(h))
+        for r in d.sort_values("p_yok", ascending=False).itertuples():
+            kgyok_rows.append([E(r.time), _match(r), f"{json.loads(r.extra).get('xg', '—')}", _bar(r.p_yok),
+                               _mark(r.hit_yok, _score(r))])
+
     # İY/MS: her maç için 1/2, 2/1, 1/0, 2/0, 0/0
     hf_rows = []
     if not sp.empty and (sp["kind"] == "IYMS").any():
@@ -326,6 +336,12 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
          f"{_p1(bh.get('base'))}'inde oldu. Model en olası maçları bulmakta zorlanıyor (en iyi %10'luk dilimde gerçekleşen ~%8.6). "
          f"Liste en olası maçları gösterir; olasılıklar düşüktür.</p>"
          + _table(["Saat", "Maç", "Beklenen gol", "Olasılık", "Oran", "Değer", "Sonuç"], special_rows("IKIYARI_KG"))),
+        ("kgyok", "🚫 İki Yarıda KG Olmaz",
+         f"<p class='lead'>İki yarının <b>en az birinde</b> karşılıklı gol olmaması (\"her iki yarıda KG var\"ın tersi). "
+         f"Çok yüksek olasılıklı bir sonuçtur: geçmişte maçların ~%{100 * (1 - (bh.get('base') or 0.057)):.0f}'inde gerçekleşti. "
+         "Liste en olası maçtan başlar; düşük gol beklentili, temkinli maçlar üsttedir. Nesine bu seçeneği genelde ayrı bir bahis "
+         "olarak açmaz ya da çok düşük oranla açar.</p>"
+         + _table(["Saat", "Maç", "Beklenen gol", "Olasılık", "Sonuç"], kgyok_rows)),
         ("gol6", "⚽ 6+ Gol",
          f"<p class='lead'>Maçta toplam 6 veya daha fazla gol (5.5 Üst). Taban oran {_p1(six.get('base'))}. "
          f"Geçmiş testte her gün en olası 5 maçta gerçekleşen {_p1(six.get('top5'))}, olasılığı ≥%15 olanlarda ~%17. "
@@ -347,7 +363,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
     arch_links = " ".join(f"<a href='arsiv/{a}.html'>{datetime.strptime(a, '%Y-%m-%d'):%d.%m}</a>" for a in dict.fromkeys(arch[:14]))
     page = f"""<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-<title>PıccoloBet — {dd}</title><style>
+<title>PiccoloBet — {dd}</title><style>
 :root{{--bg:#f6f7f9;--card:#fff;--ink:#1d2433;--muted:#6b7280;--line:#e6e8ec;--acc:#1f6feb;--pos:#0f8a4b;--neg:#b54708}}
 @media (prefers-color-scheme:dark){{:root{{--bg:#0f1218;--card:#171b23;--ink:#e6e9ef;--muted:#9aa3b2;--line:#262c38;--acc:#5b9bff;--pos:#3ccf7e;--neg:#f0a35e}}}}
 *{{box-sizing:border-box}}body{{margin:0;font:15px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}}
@@ -371,7 +387,7 @@ td{{border-bottom:1px solid var(--line);padding:8px;vertical-align:middle}}td sm
 .note{{background:#fff4d6;color:#7a4b00;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px}}
 footer{{color:var(--muted);font-size:12px;max-width:1100px;margin:auto;padding:0 16px 30px}}footer a{{color:var(--muted)}}
 </style></head><body>
-<header><h1>⚽ PıccoloBet</h1><div class="day">Günün tahminleri — {dd}</div><div class="sub">{n_match} maç · güncellendi {now} (İstanbul) · olasılıklar garanti değildir</div>{note_html}</header>
+<header><h1>⚽ PiccoloBet</h1><div class="day">Günün tahminleri — {dd}</div><div class="sub">{n_match} maç · güncellendi {now} (İstanbul) · olasılıklar garanti değildir</div>{note_html}</header>
 <nav><div>{tabs}</div></nav><main>{body}</main>
 <footer><span class='mk hit'>✓</span> tuttu · <span class='mk miss'>✗</span> tutmadı · ⏳ sonuç bekleniyor (sonuçlar ertesi gün işlenir).<br>Değer = olasılık × oran − 1 (⭐ pozitif). Oranlar Nesine bülteninden; "—" = bültende oran yok/kapalı.<br>
 Geçmiş günler: {arch_links}<br>Bu sayfa istatistiksel bir tahmin aracıdır, kazanç garantisi vermez. Bahis yalnızca yasal platformlarda ve kaybetmeyi göze alabileceğin miktarla oynanmalı.</footer>
