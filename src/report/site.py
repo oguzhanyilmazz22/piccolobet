@@ -206,6 +206,37 @@ def _spark(hist, start=1000.0):
             f"<polyline points='{pts}' fill='none' stroke='#1f6feb' stroke-width='2'/></svg>")
 
 
+def ticker_html(day: str) -> str:
+    """Üstte soldan sağa akan ince skor şeridi: saat/skor, maç, en güvenilen tahmin ve ✓/✗."""
+    eng = engine()
+    now_utc = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+    pk = pd.read_sql("""SELECT p.fixture_id, p.market, p.outcome, p.prob, p.hit, f.time, f.kickoff_utc, f.home, f.away,
+                        f.fthg, f.ftag, f.status FROM predictions p JOIN fixtures f USING(fixture_id)
+                        WHERE p.run_date=:d AND p.is_pick=1""", eng, params={"d": day})
+    if pk.empty:
+        return ""
+    best = pk.loc[pk.groupby("fixture_id")["prob"].idxmax()].sort_values(["time", "home"])
+    items = []
+    for r in best.itertuples():
+        if r.status == "ERT":
+            state = "<span class='tk-st'>ERT</span>"
+        elif pd.notna(r.fthg):
+            state = f"<span class='tk-sc'>{int(r.fthg)}-{int(r.ftag)}</span>"
+        elif r.kickoff_utc and r.kickoff_utc <= now_utc:
+            state = "<span class='tk-live'>● oynanıyor</span>"
+        else:
+            state = f"<span class='tk-t'>{E(r.time)}</span>"
+        mark = "" if pd.isna(r.hit) else (" <b class='tk-ok'>✓</b>" if r.hit == 1 else " <b class='tk-no'>✗</b>")
+        oc = r.outcome.replace("X", "0") if r.market == "IYMS" else r.outcome
+        items.append(f"<span class='tk-i'>{state} {E(r.home)} – {E(r.away)} <span class='tk-p'>· {MK.get(r.market, r.market)} "
+                     f"{E(oc)} {_p(r.prob)}{mark}</span></span>")
+    track = "<span class='tk-sep'>│</span>".join(items)
+    secs = max(25, 7 * len(items))
+    return (f"<div class='tk' title='Skorlar maç saatlerinde saatte bir güncellenir'><div class='tk-track' style='animation-duration:{secs}s'>"
+            f"<span class='tk-half'>{track}<span class='tk-sep'>│</span></span><span class='tk-half' aria-hidden='true'>{track}"
+            f"<span class='tk-sep'>│</span></span></div></div>")
+
+
 def no_data_html(day: str) -> str:
     """Tahmin yapılmayan maçlar: (1) takip edilen ligde yetersiz takım verisi, (2) veri toplanan ligler.
     Bu maçlar için olasılık / seçim verilmez; yalnız bülten bilgisi ve veri birikimi gösterilir."""
@@ -456,10 +487,19 @@ details{{margin-top:14px}}summary{{cursor:pointer;color:var(--acc)}}
 .chip{{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 9px;margin:2px;font-size:12.5px;white-space:nowrap}}
 .note{{background:#fff4d6;color:#7a4b00;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px}}
 footer{{color:var(--muted);font-size:12px;max-width:1100px;margin:auto;padding:0 16px 30px}}footer a{{color:var(--muted)}}
+.tk{{overflow:hidden;white-space:nowrap;background:var(--card);border-bottom:1px solid var(--line);font-size:13px;height:30px;line-height:30px}}
+.tk-track{{display:inline-flex;animation-name:tkmove;animation-timing-function:linear;animation-iteration-count:infinite}}
+.tk:hover .tk-track,.tk:active .tk-track{{animation-play-state:paused}}
+@keyframes tkmove{{from{{transform:translateX(-50%)}}to{{transform:translateX(0)}}}}
+.tk-half{{display:inline-flex;align-items:center}}.tk-i{{padding:0 12px}}.tk-sep{{color:var(--line)}}
+.tk-t{{color:var(--muted);font-weight:600}}.tk-sc{{font-weight:700;background:var(--line);border-radius:4px;padding:1px 6px}}
+.tk-live{{color:#d64545;font-weight:600}}.tk-st{{color:var(--muted)}}.tk-p{{color:var(--muted)}}.tk-ok{{color:#1f9d55}}.tk-no{{color:#d64545}}
+@media (prefers-reduced-motion:reduce){{.tk-track{{animation:none}}.tk{{overflow-x:auto}}}}
 </style></head><body>
+{ticker_html(day)}
 <header><h1>⚽ PiccoloBet</h1><div class="day">Günün tahminleri — {dd}</div><div class="sub">{n_match} maç · güncellendi {now} (İstanbul) · olasılıklar garanti değildir</div>{note_html}</header>
 <nav><div>{tabs}</div></nav><main>{body}</main>
-<footer><span class='mk hit'>✓</span> tuttu · <span class='mk miss'>✗</span> tutmadı · ⏳ sonuç bekleniyor · ↷ ertelendi. Skorlar ertesi gün işlenir;
+<footer><span class='mk hit'>✓</span> tuttu · <span class='mk miss'>✗</span> tutmadı · ⏳ sonuç bekleniyor · ↷ ertelendi. Skorlar ve üstteki şerit maç saatlerinde (13:30–01:30) saatte bir güncellenir;
 korner, İY/MS ve iki yarı KG sonuçları ilk yarı/korner verisi gerektirdiği için maçtan 1–3 gün sonra işlenir.<br>Değer = olasılık × oran − 1 (⭐ pozitif). Oranlar Nesine bülteninden; "—" = bültende oran yok/kapalı.<br>
 Geçmiş günler: {arch_links}<br>Bu sayfa istatistiksel bir tahmin aracıdır, kazanç garantisi vermez. Bahis yalnızca yasal platformlarda ve kaybetmeyi göze alabileceğin miktarla oynanmalı.</footer>
 <script>

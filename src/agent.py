@@ -238,11 +238,34 @@ def run(day: str | None = None):
     return md
 
 
+def refresh(day: str | None = None):
+    """Hafif saatlik yenileme: yeni tahmin YOK; yalnız sonuçları işle ve sayfayı (şerit dahil) yeniden üret."""
+    cfg = load_config()
+    tz = ZoneInfo(cfg["timezone"])
+    day = day or datetime.now(tz).strftime("%Y-%m-%d")
+    from src.fetch.collect import settle_collect
+    from src.fetch.results import settle_predictions
+    from src.report import site
+    for name, fn in (("Geçmiş veri", update_history), ("Sonuçlar", settle_predictions), ("Veri toplama", settle_collect)):
+        try:
+            fn()
+        except Exception as e:
+            log.error("Yenileme adımı başarısız (%s): %s", name, e)
+    prev = (pd.Timestamp(day) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    if not pd.read_sql("SELECT 1 FROM predictions WHERE run_date=:d LIMIT 1", engine(), params={"d": prev}).empty:
+        site.build(prev, write_index=False)
+    site.build(day)
+    log.info("Saatlik yenileme tamam: %s", day)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", nargs="?", default="run", choices=["run", "snapshot"])
+    ap.add_argument("mode", nargs="?", default="run", choices=["run", "snapshot", "refresh"])
     ap.add_argument("--date")
     a = ap.parse_args()
+    if a.mode == "refresh":
+        refresh(a.date)
+        return
     if a.mode == "snapshot":
         from src.fetch.fixtures import fetch_today
         n = pd.read_sql("SELECT COUNT(*) n FROM matches", engine())["n"].iloc[0]
