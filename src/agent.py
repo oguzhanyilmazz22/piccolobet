@@ -108,9 +108,13 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     sim = build_sim_index(mt, markets, cfg)
     lo = (pd.Timestamp(day) - pd.Timedelta(days=cfg["train_window_days"])).strftime("%Y-%m-%d")
     dcs = {lg: DixonColes(cfg["half_life_days"]).fit(g[g["date"] >= lo], day) for lg, g in mt.groupby("league")
-           if lg in set(fx["league"])}
+           if lg in set(fx["league"]) and (g["date"] >= lo).sum() >= 150}   # ligde yeterli geçmiş yoksa model yok
     rows = []
     for f in fx.itertuples():
+        if f.league not in dcs:   # veri yoksa tahmin yok
+            execute("UPDATE fixtures SET veri_notu=:w WHERE fixture_id=:f",
+                    {"w": "yetersiz veri: ligin son dönem maç geçmişi yetersiz", "f": f.fixture_id})
+            continue
         od = open_o.get(f.fixture_id, {})
         if "MS" not in od:
             notes.append(f"{f.home} – {f.away}: maç sonucu oranı yok, atlandı.")

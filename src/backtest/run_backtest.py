@@ -57,7 +57,20 @@ def generate_base(start: str = BASE_START) -> pd.DataFrame:
     for _, day in hist.groupby("date"):
         add_to_index(idx, day, markets, {})
 
-    models: dict[str, tuple[str, DixonColes]] = {}
+    import bisect
+    models: dict[str, tuple[str, DixonColes | None]] = {}
+    min_team = (cfg.get("veri_yeterlilik", {}) or {}).get("min_takim_maci", 8)
+    team_dates: dict[tuple[str, str], list[str]] = {}
+    hist_all = mt[mt["date"] < start]
+    for r in hist_all.itertuples():
+        team_dates.setdefault((r.league, r.home), []).append(r.date)
+        team_dates.setdefault((r.league, r.away), []).append(r.date)
+
+    def n_recent(lg, team, d):
+        ds = team_dates.get((lg, team), [])
+        lo = (pd.Timestamp(d) - pd.Timedelta(days=365)).strftime("%Y-%m-%d")
+        return len(ds) - bisect.bisect_left(ds, lo)
+
     out = []
     days = sorted(mt.loc[mt["date"] >= start, "date"].unique())
     for i, d in enumerate(days):
@@ -68,9 +81,12 @@ def generate_base(start: str = BASE_START) -> pd.DataFrame:
             if last is None or (pd.Timestamp(d) - pd.Timestamp(last[0])).days >= REFIT_DAYS:
                 lo = (pd.Timestamp(d) - pd.Timedelta(days=cfg["train_window_days"])).strftime("%Y-%m-%d")
                 tr = mt[(mt["league"] == r.league) & (mt["date"] < d) & (mt["date"] >= lo)]
-                models[r.league] = (d, DixonColes(cfg["half_life_days"]).fit(tr, d))
-            if pd.isna(r.o_h):
-                continue  # oranı olmayan maç değerlendirmeye girmez (DC eğitiminde kullanılır)
+                # veri yoksa tahmin yok: ligde yeterli geçmiş yoksa model kurulmaz
+                models[r.league] = (d, DixonColes(cfg["half_life_days"]).fit(tr, d) if len(tr) >= 150 else None)
+            if pd.isna(r.o_h) or models[r.league][1] is None:
+                continue  # oranı/verisi olmayan maç değerlendirmeye girmez (DC eğitiminde kullanılır)
+            if n_recent(r.league, r.home, d) < min_team or n_recent(r.league, r.away, d) < min_team:
+                continue  # canlıdaki kural: takımlardan birinin yeterli maçı yoksa tahmin yok
             rows = base_rows(r.league, r.home, r.away, historical_odds(r), markets, models[r.league][1], idx)
             cache[r.match_id] = rows
             for b in rows:
@@ -78,6 +94,9 @@ def generate_base(start: str = BASE_START) -> pd.DataFrame:
                 out.append({"match_id": r.match_id, "date": d, "league": r.league, **b,
                             "hit": int(m.settle((int(r.fthg), int(r.ftag)))[b["outcome"]])})
         add_to_index(idx, day[day["o_h"].notna()], markets, cache)
+        for r in day.itertuples():   # takım maç tarihleri (o günden sonra kullanılmak üzere)
+            team_dates.setdefault((r.league, r.home), []).append(d)
+            team_dates.setdefault((r.league, r.away), []).append(d)
         if i % 100 == 0:
             log.info("Temel tahmin: %s (%d/%d gün, %d satır)", d, i, len(days), len(out))
     base = pd.DataFrame(out)

@@ -35,24 +35,43 @@ def generate() -> pd.DataFrame:
     cfg = load_config()
     mt = load_matches()
     mt = mt[mt["league"].isin(cfg["leagues"])].reset_index(drop=True)
+    import bisect
     goals, corners, shares = {}, {}, {}
+    vy = cfg.get("veri_yeterlilik", {}) or {}
+    min_team, min_corner = vy.get("min_takim_maci", 8), vy.get("min_korner_maci", 8)
+    tdates, cdates = {}, {}
+
+    def n_recent(store, lg, team, d):
+        ds = store.get((lg, team), [])
+        return len(ds) - bisect.bisect_left(ds, (pd.Timestamp(d) - pd.Timedelta(days=365)).strftime("%Y-%m-%d"))
+
+    for r in mt[mt["date"] < START].itertuples():
+        for t in (r.home, r.away):
+            tdates.setdefault((r.league, t), []).append(r.date)
+            if pd.notna(r.hc):
+                cdates.setdefault((r.league, t), []).append(r.date)
     out = []
     days = sorted(mt.loc[mt["date"] >= START, "date"].unique())
     for i, d in enumerate(days):
-        for r in mt[mt["date"] == d].itertuples():
+        today = mt[mt["date"] == d]
+        for r in today.itertuples():
             last = goals.get(r.league)
             if last is None or (pd.Timestamp(d) - pd.Timestamp(last[0])).days >= 7:
                 lo = (pd.Timestamp(d) - pd.Timedelta(days=cfg["train_window_days"])).strftime("%Y-%m-%d")
                 tr = mt[(mt["league"] == r.league) & (mt["date"] < d) & (mt["date"] >= lo)]
-                goals[r.league] = (d, DixonColes(cfg["half_life_days"]).fit(tr, d))
-                corners[r.league] = fit_corner_model(tr, d, cfg["half_life_days"])
+                ok = len(tr) >= 150   # veri yoksa tahmin yok
+                goals[r.league] = (d, DixonColes(cfg["half_life_days"]).fit(tr, d) if ok else None)
+                corners[r.league] = fit_corner_model(tr, d, cfg["half_life_days"]) if ok else None
                 shares[r.league] = first_half_share(tr)
             dc = goals[r.league][1]
+            if dc is None or min(n_recent(tdates, r.league, r.home, d), n_recent(tdates, r.league, r.away, d)) < min_team:
+                continue
+            corner_ok = min(n_recent(cdates, r.league, r.home, d), n_recent(cdates, r.league, r.away, d)) >= min_corner
             lh_dc, la_dc = dc.expected_goals(r.home, r.away)
             lh_mk, la_mk = market_lambdas(r)
             cm = corners.get(r.league)
             cmu = cdisp = None
-            if cm is not None:
+            if cm is not None and corner_ok:
                 a, b = cm[0].expected_goals(r.home, r.away)
                 cmu, cdisp = a + b, cm[1]
             sp = raw_specials(lh_dc, la_dc, dc.rho, lh_mk, la_mk, shares[r.league], cmu, cdisp)
@@ -74,6 +93,11 @@ def generate() -> pd.DataFrame:
                 row[f"sc{sc[0]}{sc[1]}_raw"] = sp["scores"][score_key(sc)]
                 row[f"sc{sc[0]}{sc[1]}_hit"] = int(r.fthg == sc[0] and r.ftag == sc[1])
             out.append(row)
+        for r in today.itertuples():   # takım tarihlerini günün sonunda ekle (geleceği görme yok)
+            for t in (r.home, r.away):
+                tdates.setdefault((r.league, t), []).append(d)
+                if pd.notna(r.hc):
+                    cdates.setdefault((r.league, t), []).append(d)
         if i % 150 == 0:
             log.info("Özel backtest: %s (%d/%d)", d, i, len(days))
     return pd.DataFrame(out)
