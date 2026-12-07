@@ -1,6 +1,6 @@
 # PıccoloBet — Günlük Futbol Tahmin Ajanı
 
-**Sayfa:** https://oguzhanyilmazz22.github.io/piccolobet/ — 6 saatte bir (00:00, 06:00, 12:00, 18:00 İstanbul) güncellenir.
+**Sayfa:** https://piccolobet.github.io/ — 6 saatte bir (00:00, 06:00, 12:00, 18:00 İstanbul) güncellenir.
 
 Her gün bültendeki maçları tarar; Dixon-Coles gol modeli, **açılış oranları** ve **geçmişte benzer
 oranla oynanmış maçların sonuçları** ile her maç × her bahis türü için en olası seçeneği ve

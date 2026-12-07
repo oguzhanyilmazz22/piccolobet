@@ -22,7 +22,7 @@ history_seasons: 10            # geçmiş sezon sayısı (benzer-oran örneklemi
 half_life_days: 180            # Dixon-Coles zaman ağırlığı yarı ömrü
 train_window_days: 900         # Dixon-Coles eğitim penceresi
 html_report: true
-site_url: "https://oguzhanyilmazz22.github.io/piccolobet/"
+site_url: "https://piccolobet.github.io/"
 
 banko:                         # yüksek isabet hedefli seçim kuralı (backtest test döneminde ~%93 tuttu)
   min_prob: 0.88
