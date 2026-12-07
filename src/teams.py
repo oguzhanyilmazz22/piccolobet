@@ -102,12 +102,22 @@ BUILTIN = {
     "erzurumspor": "Erzurum BB", "erzurum": "Erzurum BB", "amedspor": "Amedspor", "amed sfk": "Amedspor", "amed": "Amedspor", "çorum": "Corum",
     "çorum fk": "Corum", "corum": "Corum", "sivasspor": "Sivasspor", "hatayspor": "Hatayspor",
     "bodrum fk": "Bodrumspor", "bodrumspor": "Bodrumspor", "adana demirspor": "Ad. Demirspor",
+    # UEFA (openfootball / Wikipedia / Nesine -> ClubElo)
+    "malmo ff": "Malmoe", "malmo": "Malmoe", "bor monchengladbach": "M'gladbach", "lokomotiv moskva": "Lokomotiv",
+    "bk hacken": "Haecken", "hacken": "Haecken", "kuopion ps": "Kuopio", "kups": "Kuopio", "brondby if": "Brondby",
+    "brondby": "Brondby", "lazio roma": "Lazio", "wisla krakow": "Wisla", "djurgardens if": "Djurgarden",
+    "djurgarden": "Djurgarden", "tromso il": "Tromso", "heart of midlothian": "Hearts", "vaasan ps": "Vaasa",
+    "as monaco": "Monaco", "fc kobenhavn": "FC Kobenhavn", "fc copenhagen": "FC Kobenhavn", "kopenhag": "FC Kobenhavn",
+    "copenhagen": "FC Kobenhavn", "agf": "Aarhus", "agf aarhus": "Aarhus", "mjallby aif": "Mjaellby", "mjallby": "Mjaellby",
+    "bayern munih": "Bayern Munich", "fc bayern munchen": "Bayern Munich", "real madrid cf": "Real Madrid",
 }
 
 
 def norm(name: str) -> str:
     s = name.lower().strip()
     s = s.replace("ı", "i").replace("İ", "i")
+    for a, b in (("ø", "o"), ("æ", "ae"), ("ß", "ss"), ("ł", "l"), ("đ", "d"), ("þ", "th")):
+        s = s.replace(a, b)
     s = unicodedata.normalize("NFKD", s)
     s = "".join(c for c in s if not unicodedata.combining(c))
     s = re.sub(r"[^a-z0-9' ]+", " ", s)

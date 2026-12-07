@@ -46,6 +46,11 @@ def compute(fx: pd.DataFrame, mt: pd.DataFrame, open_o: dict, cur_o: dict, dcs: 
             continue
         lh_dc, la_dc = dc.expected_goals(f.home_fd, f.away_fd)
         lh_mk, la_mk = _mk_lambdas(od)
+        from src.uefa import COMPS as UEFA_COMPS
+        if f.league in UEFA_COMPS:   # UEFA: gol beklentisi piyasadan (Elo gol modeli gol bahislerinde zayıf)
+            if lh_mk is None:
+                continue
+            lh_dc = la_dc = None
         cm = corner_models.get(f.league)
         cmu = cdisp = None
         if cm is not None:

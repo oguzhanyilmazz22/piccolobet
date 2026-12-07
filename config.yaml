@@ -55,3 +55,7 @@ kuponlar:                      # günün 4 kuponu
   karisik_max_oran: 10
   karisik_min_olasilik: 0.30   # karışık kupona girecek seçimin en düşük olasılığı
   karisik_max_mac: 12
+
+uefa:                          # Şampiyonlar / Avrupa / Konferans Ligi — ligler arası Elo modeli
+  elo_max_age_days: 150        # takımın Elo puanı bundan eskiyse maça tahmin yapılmaz
+  ilk_sezon: 2011

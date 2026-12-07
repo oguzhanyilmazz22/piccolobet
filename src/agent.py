@@ -75,7 +75,8 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     if started.any():
         log.info("Başlamış %d maçın tahmini donduruldu", int(started.sum()))
     from src.leagues import active_leagues
-    fx = fx[~started & fx["league"].isin(active_leagues(cfg))]   # yeterli veriye ulaşmamış toplanan ligler girmez
+    from src.uefa import COMPS as UEFA_COMPS
+    fx = fx[~started & fx["league"].isin(active_leagues(cfg) + list(UEFA_COMPS))]   # yeterli veriye ulaşmamış toplanan ligler girmez
     if fx.empty:
         return pd.DataFrame(), 0
     from src.fetch.odds import odds_for
@@ -89,7 +90,22 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     cnt = pd.concat([recent[["league", "home"]].rename(columns={"home": "t"}),
                      recent[["league", "away"]].rename(columns={"away": "t"})]).value_counts()
     ok = []
+    uefa_model = None
+    if fx["league"].isin(UEFA_COMPS).any():
+        from src.uefa import live_model
+        uefa_model = live_model(day, load_matches(played_only=True))
     for f in fx.itertuples():
+        if f.league in UEFA_COMPS:   # UEFA: iki takımın da güncel Elo puanı olmalı
+            kh, ka = uefa_model.knows(f.home_fd), uefa_model.knows(f.away_fd)
+            if not (kh and ka):
+                miss = ", ".join(n for n, k in ((f.home, kh), (f.away, ka)) if not k)
+                execute("UPDATE fixtures SET veri_notu=:w WHERE fixture_id=:f",
+                        {"w": f"yetersiz veri: güncel Elo puanı yok ({miss})", "f": f.fixture_id})
+                log.info("Tahmin yapılmadı — %s – %s: Elo yok (%s)", f.home, f.away, miss)
+            else:
+                execute("UPDATE fixtures SET veri_notu=NULL WHERE fixture_id=:f", {"f": f.fixture_id})
+                ok.append(f.fixture_id)
+            continue
         nh, na = int(cnt.get((f.league, f.home_fd), 0)), int(cnt.get((f.league, f.away_fd), 0))
         if nh < min_n or na < min_n:
             why = f"yetersiz veri: {f.home} {nh} maç, {f.away} {na} maç (en az {min_n} gerekli)"
@@ -109,7 +125,9 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     sim = build_sim_index(mt, markets, cfg)
     lo = (pd.Timestamp(day) - pd.Timedelta(days=cfg["train_window_days"])).strftime("%Y-%m-%d")
     dcs = {lg: DixonColes(cfg["half_life_days"]).fit(g[g["date"] >= lo], day) for lg, g in mt.groupby("league")
-           if lg in set(fx["league"]) and (g["date"] >= lo).sum() >= 150}   # ligde yeterli geçmiş yoksa model yok
+           if lg in set(fx["league"]) and lg not in UEFA_COMPS and (g["date"] >= lo).sum() >= 150}   # ligde yeterli geçmiş yoksa model yok
+    for comp in set(fx["league"]) & set(UEFA_COMPS):   # UEFA: ligler arası Elo-gol modeli
+        dcs[comp] = uefa_model
     rows = []
     for f in fx.itertuples():
         if f.league not in dcs:   # veri yoksa tahmin yok
@@ -132,7 +150,12 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     df = pd.DataFrame(rows)
     if df.empty:
         return df, len(fx)
-    df["prob"] = ens.predict(df).to_numpy() if ens is not None else df["p_odds"]
+    # UEFA: birleştirme ağırlıkları yurt içi Dixon-Coles için öğrenildi; Elo modeliyle test edilmedi.
+    # Bu yüzden UEFA'da ensemble'a Elo yerine piyasa olasılığı verilir (nötr); Elo yalnız uyum/Banko kontrolünde kalır.
+    is_uefa = df["league"].isin(UEFA_COMPS)
+    ens_in = df.copy()
+    ens_in.loc[is_uefa, "p_dc"] = ens_in.loc[is_uefa, "p_odds"]
+    df["prob"] = ens.predict(ens_in).to_numpy() if ens is not None else df["p_odds"]
     df["cur_odds"] = df["cur_odds"].fillna(df["open_odds"])
     df["value"] = df["prob"] * df["cur_odds"] - 1
     df["agreement"] = [agreement(a, b, c) for a, b, c in zip(df["p_dc"], df["p_odds"], df["p_sim"])]

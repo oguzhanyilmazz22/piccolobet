@@ -84,6 +84,16 @@ işleri yoğunlukta 5–30 dk gecikebilir. Elle çalıştırma: Actions → "Pic
 Yalnızca başlamamış maçlar kullanılır; kupondaki bir maç başlayınca kupon donar. Başlamış maçların tahminleri de
 sonraki güncellemelerde değişmez (sonuç işaretleri maç öncesi tahmini gösterir).
 
+## UEFA kupaları (Şampiyonlar / Avrupa / Konferans Ligi)
+
+Takımlar farklı liglerden geldiği için ligler arası güç ClubElo puanlarıyla ölçülür (xgabora derlemesi; son
+anlık görüntüden sonrası 21 ligin ve UEFA'nın sonuçlarıyla ilerletilir). Elo-gol modeli 2011–2026 Şampiyonlar
+Ligi ve ön eleme maçlarında sezon sezon test edildi (`reports/backtest/uefa.md`): kalibre ve maç sonucunda
+tahminsiz kıyastan belirgin şekilde iyi; gol bahislerinde ise zayıf. Bu yüzden canlıda nihai olasılık test
+edilmiş bileşenlerden (açılış oranı + benzer oran) gelir; Elo modeli uyum kontrolü olarak kullanılır (büyük
+ayrışma → Banko/kupona girmez). Elo puanı olmayan (ClubElo kapsamı dışı ülke) takımların maçına tahmin yapılmaz.
+Güncel sonuçlar Wikipedia lig aşaması sayfalarından; ilk yarı skoru gol dakikalarından hesaplanır.
+
 ## Özel bahisler
 
 | Sekme | Yöntem | Backtest (2023-08 → 2026-12) |

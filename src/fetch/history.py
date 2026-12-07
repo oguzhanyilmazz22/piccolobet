@@ -239,7 +239,13 @@ def build(first_season: int | None = None) -> pd.DataFrame:
     except Exception as e:
         log.warning("Veri toplama maçları eklenemedi: %s", e)
         col = pd.DataFrame()
-    df = pd.concat([fd, base, cur, col], ignore_index=True)
+    try:   # UEFA kupaları güncel sezon (Wikipedia) — sonuç işleme ve Elo güncellemesi için
+        from src.uefa import current_matches_for_history
+        ue = current_matches_for_history()
+    except Exception as e:
+        log.warning("UEFA maçları eklenemedi: %s", e)
+        ue = pd.DataFrame()
+    df = pd.concat([fd, base, cur, col, ue], ignore_index=True)
     df = _drop_shifted_duplicates(df)
     df["match_id"] = df["league"] + "|" + df["date"] + "|" + df["home"] + "|" + df["away"]
     # Aynı maç birden çok kaynakta: öncelik football-data > xgabora > wikipedia; eksik alanlar

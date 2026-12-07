@@ -98,6 +98,14 @@ def parse_bulletin(js: dict, day: str | None = None) -> tuple[pd.DataFrame, pd.D
                 league, home, away = hits[0]
                 break
         collect = None
+        if not league:   # UEFA kupaları: bu sezonun katılımcılarıyla eşleştir (adlar Elo adları)
+            from src.uefa import comp_for_nesine
+            comp = comp_for_nesine(ln)
+            if comp:
+                h = matcher.match(comp, e["HN"], cutoff=0.8, strict=True) or matcher.match(comp, e["HN"], cutoff=0.8)
+                a = matcher.match(comp, e["AN"], cutoff=0.8, strict=True) or matcher.match(comp, e["AN"], cutoff=0.8)
+                if h and a and h in teams.get(comp, []) and a in teams.get(comp, []):
+                    league, home, away = comp, h, a
         if not league:
             from src.leagues import COLLECT_LEAGUES
             collect = next((cl for cl, v in COLLECT_LEAGUES.items() if any(ln.startswith(k) for k in v["nesine"])), None)

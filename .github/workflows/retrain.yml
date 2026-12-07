@@ -25,6 +25,7 @@ jobs:
       - run: python -m src.fetch.history
       - run: python -m src.backtest.run_backtest
       - run: python -m src.backtest.specials_backtest
+      - run: python -m src.backtest.uefa_backtest
       - run: python -m pytest -q tests
       - name: Kaydet
         run: |
