@@ -28,7 +28,6 @@ from src.models.poisson import DixonColes
 from src.models.similar_odds import SimilarOddsIndex
 from src.report import daily_report
 from src.report.notify import send_telegram
-from src.report.whatsapp import build_message, send_whatsapp
 
 log = get_logger("agent")
 
@@ -70,6 +69,12 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     cfg = load_config()
     markets = get_markets(cfg["markets"])
     fx = pd.read_sql("SELECT * FROM fixtures WHERE date=:d", engine(), params={"d": day})
+    # Başlamış maçların tahminleri dondurulur: yalnız henüz başlamamış maçlar yeniden hesaplanır
+    now_utc = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+    started = fx["kickoff_utc"].fillna("") <= now_utc
+    if started.any():
+        log.info("Başlamış %d maçın tahmini donduruldu", int(started.sum()))
+    fx = fx[~started]
     if fx.empty:
         return pd.DataFrame(), 0
     from src.fetch.odds import odds_for
@@ -140,12 +145,18 @@ def save_predictions(df: pd.DataFrame, day: str, kickoff: dict):
 def save_specials(sp: pd.DataFrame, day: str):
     if sp is None or sp.empty:
         return
-    execute("DELETE FROM special_predictions WHERE run_date=:d AND hit IS NULL", {"d": day})
+    for fid in sp["fixture_id"].unique():   # yalnız yeniden hesaplanan (başlamamış) maçlar
+        execute("DELETE FROM special_predictions WHERE fixture_id=:f AND hit IS NULL", {"f": fid})
     for r in sp.to_dict("records"):
         execute("""INSERT OR REPLACE INTO special_predictions (run_date, fixture_id, league, kickoff, home, away, kind,
                    selection, prob, odds, value, extra) VALUES (:run_date,:fixture_id,:league,:time,:home,:away,:kind,
                    :selection,:prob,:odds,:value,:extra)""",
                 {**{k: (None if isinstance(v, float) and np.isnan(v) else v) for k, v in r.items()}, "run_date": day})
+
+
+def os_env_force() -> bool:
+    import os
+    return os.getenv("FORCE_NOTIFY", "") == "1"
 
 
 def run(day: str | None = None):
@@ -167,8 +178,6 @@ def run(day: str | None = None):
     from src.fetch.results import settle_predictions
     step("Geçmiş veri güncelleme", update_history)                 # 2) (1. adımın skorları da buradan gelir)
     step("Dünün sonuçlarını işleme", settle_predictions)            # 1)
-    from src.virtual import kasa
-    step("Sanal kasa sonuçları", kasa.settle)
     res = step("Bülten ve oranlar", lambda: fetch_today(day))      # 3) + 4)
     if res is not None and res[0].empty:
         notes.append("Bültende bugün için henüz başlamamış maç kalmadı ya da maç bulunamadı; liste günün daha önceki verisiyle gösteriliyor.")
@@ -179,11 +188,12 @@ def run(day: str | None = None):
         fx = pd.read_sql("SELECT fixture_id, kickoff_utc FROM fixtures WHERE date=:d", engine(), params={"d": day})
         step("Tahminleri kaydetme", lambda: save_predictions(df, day, dict(zip(fx.fixture_id, fx.kickoff_utc))))
         step("Özel bahisleri kaydetme", lambda: save_specials(df.attrs.get("specials"), day))
-        step("Sanal kuponlar", lambda: kasa.create_daily(day, datetime.now(tz).replace(tzinfo=None)))
         picks = df[df["is_pick"] == 1].copy()                       # 6)
         if cfg.get("threshold"):
             picks = picks[picks["prob"] >= cfg["threshold"]]
         n = df["fixture_id"].nunique()
+    from src import coupons
+    step("Kuponlar", lambda: coupons.build(day))
     md, htm = daily_report.build(picks, n, list(dict.fromkeys(notes)), day)   # 7) + 8)
     daily_report.write(md, htm, day)
     from src.report import site
@@ -195,9 +205,10 @@ def run(day: str | None = None):
                 site.build(d, write_index=False)
         site.build(day, notes)
     step("Web sayfası", _site)
-    if not picks.empty:
+    # Opsiyonel Telegram özeti günde bir kez (öğlen çalışması)
+    send_hour = load_config().get("bildirim_saati", 12)
+    if (send_hour <= datetime.now(tz).hour < send_hour + 3 or os_env_force()) and not picks.empty:
         send_telegram(daily_report.telegram_summary(picks, day, n))
-    step("WhatsApp gönderimi", lambda: send_whatsapp(build_message(picks, day, n)))
     log.info("Rapor yazıldı: reports/%s.md (%d tahmin)", day, len(picks))
     return md
 

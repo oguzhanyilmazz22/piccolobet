@@ -2,8 +2,7 @@ name: PıccoloBet günlük
 
 on:
   schedule:
-    - cron: "0 9 * * *"        # 12:00 İstanbul — tam çalışma + sayfa yayını
-    - cron: "0 12,15 * * *"    # 15:00 / 18:00 İstanbul — oran snapshot'ı
+    - cron: "0 3,9,15,21 * * *"   # 06:00 / 12:00 / 18:00 / 00:00 İstanbul — 6 saatte bir tam güncelleme
   workflow_dispatch:
     inputs:
       mode:
@@ -25,7 +24,7 @@ jobs:
     timeout-minutes: 40
     env:
       TZ: Europe/Istanbul
-      MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode) || (github.event.schedule == '0 9 * * *' && 'run') || 'snapshot' }}
+      MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode) || 'run' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -35,8 +34,6 @@ jobs:
         run: |
           if [ "$MODE" = "run" ]; then python -m src.agent; else python -m src.agent snapshot; fi
         env:
-          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
-          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: Log

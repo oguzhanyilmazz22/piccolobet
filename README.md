@@ -1,6 +1,6 @@
 # PıccoloBet — Günlük Futbol Tahmin Ajanı
 
-**Sayfa:** https://oguzhanyilmazz22.github.io/piccolobet/ — her gün 12:00 (İstanbul) güncellenir.
+**Sayfa:** https://oguzhanyilmazz22.github.io/piccolobet/ — 6 saatte bir (00:00, 06:00, 12:00, 18:00 İstanbul) güncellenir.
 
 Her gün bültendeki maçları tarar; Dixon-Coles gol modeli, **açılış oranları** ve **geçmişte benzer
 oranla oynanmış maçların sonuçları** ile her maç × her bahis türü için en olası seçeneği ve
@@ -63,16 +63,26 @@ GitHub Actions (`.github/workflows/`):
 
 | İş akışı | Zaman (İstanbul) | Ne yapar |
 |---|---|---|
-| `daily.yml` | her gün 12:00 | tam çalışma: sonuçlar, bülten, tahmin, özel bahisler, sayfa yayını (GitHub Pages), WhatsApp |
-| `daily.yml` (snapshot) | 15:00, 18:00 | oran snapshot'ı (oran hareketi) |
+| `daily.yml` | 00:00, 06:00, 12:00, 18:00 | tam güncelleme: sonuçlar, bülten, tahmin, özel bahisler, kuponlar, sayfa yayını |
 | `retrain.yml` | Pazartesi 05:00 | geçmişi güncelle, iki backtest'i çalıştır, modelleri yeniden eğit |
 
 Bulutta football-data.co.uk erişilebilir olduğu için güncel sezonun korner / ilk yarı verisi oradan gelir;
 Nesine bülteni de bulutta açılıyor (açılmazsa football-data fikstürleri yedek). GitHub'ın zamanlanmış
 işleri yoğunlukta 5–30 dk gecikebilir. Elle çalıştırma: Actions → "PıccoloBet günlük" → Run workflow.
 
-WhatsApp için depo ayarlarında (Settings → Secrets and variables → Actions) `WHATSAPP_PHONE` ve
 `CALLMEBOT_APIKEY` secret'larını ekle. Yerel Mac zamanlayıcısı kaldırıldı (`scripts/` altında yedek olarak duruyor).
+
+## Günün kuponları (🎟️ Kuponlar sekmesi)
+
+| Kupon | Kural |
+|---|---|
+| 🛡️ 1.50 | 2–3 maç, toplam oran 1.50–1.65, tutma olasılığı en yüksek kombinasyon |
+| 🎯 Karışık | toplam oran 8–10, maç sayısı serbest; olasılık çarpımını en büyükleyen tam arama (knapsack) |
+| 🚩 Korner | 4 maç, her maçta en olası toplam korner seçeneği |
+| 🎲 Sürpriz | 6 maç (6+ gol / İY-MS 1/2, 2/1 / iki yarıda KG), sistem 3-4-5-6 |
+
+Yalnızca başlamamış maçlar kullanılır; kupondaki bir maç başlayınca kupon donar. Başlamış maçların tahminleri de
+sonraki güncellemelerde değişmez (sonuç işaretleri maç öncesi tahmini gösterir).
 
 ## Özel bahisler
 

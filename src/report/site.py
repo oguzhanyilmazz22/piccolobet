@@ -161,7 +161,8 @@ def yesterday_html(day: str) -> str:
         rows.append([E(r.time), _match(r), MK[r.market], f"<b>{E(r.outcome)}</b>", _p(r.prob), _o(r.cur_odds), _mark(r.hit, _score(r))])
     for r in (bc.itertuples() if len(bc) else []):
         rows.append([E(r.time), _match(r), MK["KORNER"], f"<b>{E(r.selection)}</b>", _p(r.prob), _o(r.odds), _mark(r.hit)])
-    return head + sumh + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows)
+    return (head + sumh + "<h4>Dünün kuponları</h4>" + coupons_html(prev, compact=True)
+            + "<h4>Dünün tahminleri</h4>" + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows))
 
 
 def _tl(x) -> str:
@@ -182,60 +183,42 @@ def _spark(hist, start=1000.0):
             f"<polyline points='{pts}' fill='none' stroke='#1f6feb' stroke-width='2'/></svg>")
 
 
-def kasa_html(day: str) -> str:
-    from src.virtual import kasa as K
-    try:
-        sm = K.summary()
-        cps = pd.read_sql("SELECT * FROM v_coupons ORDER BY date DESC, kasa, seq", engine())
-    except Exception:
-        return "<p class='muted'>Sanal kasa henüz başlamadı.</p>"
-    start = K._cfg()["start"]
-    out = ["<p class='lead'><b>Gerçek para yok.</b> Bot her gün kuponları kendisi kurar ve oynamış gibi yapar; "
-           "sonuçlar gerçek maçlardan, oranlar Nesine bülteninden.</p><div class='sum'>"]
-    for k, lab, desc in (("seans", "💼 Kasa 1 — Seans kuponu", "toplam oran ≥1.50, 1–3 maç, kasanın tamamı bir sonraki seansa devreder"),
-                         ("sistem", "🎲 Kasa 2 — Sürpriz sistem", "6 maç · 6+ gol / İY-MS 1/2, 2/1 / iki yarıda KG · sistem 3-4-5-6")):
-        x = sm.get(k, {})
-        chg = x.get("bank", start) - start
-        cls = "pos" if chg >= 0 else "neg"
-        out.append(f"<div style='min-width:260px;flex:1'><b>{lab}</b><br><small class='muted'>{desc}</small><br>"
-                   f"<span style='font-size:24px;font-weight:700'>{_tl(x.get('bank', start))} TL</span> "
-                   f"<span class='{cls}'>({'+' if chg >= 0 else '−'}{_tl(abs(chg))})</span><br><small>Sonuçlanan kupon: {x.get('n', 0)} · kazanan: {x.get('won', 0)}"
-                   f" · açık: {x.get('open', 0)} · kasa sıfırlama: {x.get('resets', 0)}</small>{_spark(x.get('history', []), start)}</div>")
-    out.append("</div>")
-
-    def legs_table(legs):
-        rows = []
-        for l in legs:
-            h = K._leg_hit(l)
-            rows.append([E(l["time"]), f"<b>{E(l['home'])} – {E(l['away'])}</b><br><small>{E(l['league'])}</small>",
-                         MK.get(l["market"], l["market"]),
-                         f"<b>{E(l['outcome'].replace('X', '0') if l['market'] == 'IYMS' else l['outcome'])}</b>",
-                         _p(l["prob"]) if l["prob"] >= 0.1 else _p1(l["prob"]), _o(l["odds"]), _mark(h)])
-        return _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows)
-
-    today = cps[cps["date"] == day]
-    if today.empty:
-        out.append("<p class='muted'>Bugün için sanal kupon yok (uygun oran/maç bulunamadı).</p>")
-    for r in today.itertuples():
+def coupons_html(day: str, compact: bool = False) -> str:
+    from src import coupons as C
+    df = C.load(day)
+    if df.empty:
+        return "<p class='muted'>Bu gün için kupon yok (uygun maç / oran bulunamadı).</p>"
+    out = []
+    if not compact:
+        out.append("<p class='lead'>Modelin en güvendiği tahminlerden kurulan günün kuponları. Yalnızca başlamamış maçlar kullanılır; "
+                   "kupondaki bir maç başlayınca kupon donar ve sonraki güncellemelerde değişmez. Tahmini tutma = maç olasılıklarının "
+                   "çarpımı. Oranlar Nesine bülteninden.</p>")
+    for r in df.itertuples():
         legs = json.loads(r.legs)
-        st = {"açık": "⏳ açık", "kazandı": "<span class='mk hit'>✓</span> kazandı", "kaybetti": "<span class='mk miss'>✗</span> kaybetti"}.get(r.status, r.status)
-        if r.kasa == "seans":
-            stake = f"{_tl(r.stake)} TL" if pd.notna(r.stake) else "kasanın tamamı (önceki seans bitince belli olur)"
-            head = f"💼 Seans {r.seq} · {r.start_time}–{r.end_time} · toplam oran <b>{r.total_odds:.2f}</b> · tahmini tutma %{100 * r.est_prob:.0f} · yatırılan: {stake} · {st}"
+        st, hits = C.status(legs, r.type)
+        badge = {"kazandı": "<span class='mk hit'>✓</span> tuttu", "kaybetti": "<span class='mk miss'>✗</span> yattı",
+                 "açık": "⏳ devam ediyor"}[st]
+        p = r.est_prob
+        ptxt = _p(p) if p >= 0.1 else _p1(p)
+        title = C.TYPES.get(r.type, r.type)
+        if r.type == "surpriz" and len(legs) < 6:
+            title = f"🎲 Sürpriz {len(legs)} Maç — sistem 3-{len(legs)} <small class='muted'>(bugün yeterli maç yok)</small>"
+        if r.type == "surpriz":
+            info = f"en az 3 maçın tutma olasılığı <b>{_p1(p) if p >= .001 else '%0.1’den az'}</b>"
         else:
-            head = (f"🎲 Sistem 3-4-5-6 · 42 kombinasyon × {r.unit:g} TL = <b>{42 * r.unit:g} TL</b> · 6'lı oran {r.total_odds:,.0f} · {st}"
-                    + (f" · ödeme {_tl(r.payout)} TL" if pd.notna(r.payout) else ""))
-        if pd.notna(r.bank_after):
-            head += f" · kasa → <b>{_tl(r.bank_after)} TL</b>"
-        out.append(f"<h4>{head}</h4>" + legs_table(legs))
-    past = cps[(cps["date"] < day) & cps["status"].isin(["kazandı", "kaybetti"])].head(20)
-    if len(past):
-        rows = [[E(r.date), "Seans " + str(r.seq) if r.kasa == "seans" else "Sistem", f"{r.total_odds:.2f}",
-                 _tl(r.stake), _mark(1 if r.status == "kazandı" else 0), _tl(r.payout), f"<b>{_tl(r.bank_after)}</b>"]
-                for r in past.itertuples()]
-        out.append("<h4>Geçmiş kuponlar</h4>" + _table(["Tarih", "Kupon", "Oran", "Yatırılan", "Sonuç", "Ödeme", "Kasa"], rows))
-    out.append("<p class='muted'><small>Seans kuponunda tüm kasa yatırıldığı için tek bir kayıp kasayı sıfırlar; o durumda 1.000 TL ile "
-               "yeniden başlanır ve 'kasa sıfırlama' sayılır. Bu bir test aracıdır, gerçek bahis tavsiyesi değildir.</small></p>")
+            info = f"toplam oran <b>{_tl(r.total_odds)}</b> · tahmini tutma <b>{ptxt}</b>"
+        out.append(f"<div class='cp'><div class='cph'><b>{title}</b> · {len(legs)} maç · {info} · {badge}</div>")
+        rows = []
+        for l, h in zip(legs, hits):
+            oc = l["outcome"].replace("X", "0") if l["market"] == "IYMS" else l["outcome"]
+            rows.append([E(l["time"]), f"<b>{E(l['home'])} – {E(l['away'])}</b><br><small>{E(l['league'])}</small>",
+                         MK.get(l["market"], l["market"]), f"<b>{E(oc)}</b>", _p(l["prob"]) if l["prob"] >= .1 else _p1(l["prob"]),
+                         _o(l["odds"]), _mark(h)])
+        out.append(_table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows) + "</div>")
+    if not compact:
+        out.append("<p class='muted'><small>🛡️ 1.50: 2–3 maç, oran 1.50–1.65 · 🎯 Karışık: oran 8–10, maç sayısı serbest, tutma olasılığı "
+                   "en yüksek kombinasyon · 🚩 Korner: 4 maçta en olası korner seçeneği · 🎲 Sürpriz: 6+ gol / İY-MS 1/2, 2/1 / iki yarıda "
+                   "KG seçeneklerinden 6 maç. Kuponlar garanti değildir; maç sayısı arttıkça tutma olasılığı hızla düşer.</small></p>")
     return "".join(out)
 
 
@@ -328,6 +311,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
                     f"görmediği dönemde (2025-26) {te['n']:,} seçimde <b>{_p1(te['hit'])}</b>. Günde ortalama {al['per_day']:.1f} seçim. "
                     "Oranlar düşüktür (çoğu 1.05–1.20); bazı çifte şans seçeneklerinin oranı bültende kapalı olabilir.</p>").replace(",", ".")
     sections = [
+        ("kupon", "🎟️ Kuponlar", coupons_html(day)),
         ("banko", "✅ Banko", bk_lead + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], bk_rows)),
         ("guvenli", "🛡️ Güvenli Seçimler",
          "<p class='lead'>Riski en düşük, tutma olasılığı en yüksek seçimler (tüm bahis türleri + korner). "
@@ -354,7 +338,6 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
          "en olası %10'luk dilimde ~%4. Liste dönüş olasılığına göre sıralı.</p>"
          + _table(["Saat", "Maç", "1/2", "2/1", "1/0", "2/0", "0/0", "Skor"], hf_rows)),
         ("tum", "📋 Tüm Maçlar", _table(["Saat", "Maç", "Skor", "Her bahis türünde en olası seçim"], all_rows, "wide")),
-        ("kasa", "💰 Sanal Kasa", kasa_html(day)),
         ("dun", "🕘 Dün", yesterday_html(day)),
         ("perf", "📊 Performans", perf_html()),
     ]
@@ -383,6 +366,7 @@ td{{border-bottom:1px solid var(--line);padding:8px;vertical-align:middle}}td sm
 .mk.hit{{background:#1f9d55}}.mk.miss{{background:#d64545}}.mk.pend{{background:transparent;color:var(--muted);width:auto}}
 .chip.hitc{{border-color:#1f9d55;background:#1f9d5518}}.chip.missc{{border-color:#d64545;background:#d6454518}}
 .sum{{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 12px}}.sum div{{border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px}}
+.cp{{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:12px 0}}.cph{{margin-bottom:6px;font-size:14.5px}}
 .chip{{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 9px;margin:2px;font-size:12.5px;white-space:nowrap}}
 .note{{background:#fff4d6;color:#7a4b00;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px}}
 footer{{color:var(--muted);font-size:12px;max-width:1100px;margin:auto;padding:0 16px 30px}}footer a{{color:var(--muted)}}
@@ -394,7 +378,7 @@ Geçmiş günler: {arch_links}<br>Bu sayfa istatistiksel bir tahmin aracıdır, 
 <script>
 const show=k=>{{document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===k));
 document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.t===k));}};
-addEventListener('hashchange',()=>show(location.hash.slice(1)||'banko'));show(location.hash.slice(1)||'banko');
+addEventListener('hashchange',()=>show(location.hash.slice(1)||'kupon'));show(location.hash.slice(1)||'kupon');
 </script></body></html>"""
     SITE.mkdir(exist_ok=True)
     (SITE / "arsiv").mkdir(exist_ok=True)

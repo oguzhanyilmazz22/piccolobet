@@ -12,7 +12,8 @@ leagues:                       # başlangıç için veri kalitesi yüksek ligler
   - Eredivisie
   - Primeira Liga
 markets: [MS, CS, KG, O15, O25, O35]
-run_time: "12:00"              # Europe/Istanbul (GitHub Actions: 09:00 UTC)
+run_time: "00:00, 06:00, 12:00, 18:00"   # Europe/Istanbul — 6 saatte bir güncelleme
+bildirim_saati: 12             # (opsiyonel Telegram) günde bir kez, bu saatteki çalışmada
 timezone: Europe/Istanbul
 sort_by: probability           # probability | value
 
@@ -23,23 +24,15 @@ train_window_days: 900         # Dixon-Coles eğitim penceresi
 html_report: true
 site_url: "https://oguzhanyilmazz22.github.io/piccolobet/"
 
-whatsapp:                      # sabah raporu WhatsApp'a (CallMeBot, .env'de WHATSAPP_PHONE + CALLMEBOT_APIKEY)
-  enabled: true
-  top_n: 10                    # mesajdaki "en olası" listesi uzunluğu
-  oneri_min_prob: 0.80         # öneri listesi için en düşük olasılık
-  oneri_max: 5                 # en fazla kaç öneri
-  oneri_exclude_low_agreement: true   # üç model ayrışıyorsa (uyum düşük) öneriye alma
-
 banko:                         # yüksek isabet hedefli seçim kuralı (backtest test döneminde ~%93 tuttu)
   min_prob: 0.88
   max_spread: 0.08             # üç modelin (Dixon-Coles, oran, benzer oran) en fazla farkı
   exclude_markets: [MS]        # maç sonucu test döneminde fazla iddialıydı
 
-sanal_kasa:                    # GERÇEK PARA YOK — stratejileri gerçek oran/sonuçla takip eder
-  baslangic: 1000              # TL
-  hedef_oran: 1.50             # seans kuponu toplam oranı en az
-  ust_oran: 1.75               # ... en fazla (gereksiz risk almamak için)
-  max_mac: 3                   # seans kuponunda en fazla maç
-  seans_penceresi_dk: 90       # aynı seanstaki maçların başlama saatleri arasındaki en fazla fark
-  min_mac_olasiligi: 0.60
-  sistem_birim: 2              # sistem kuponunda kombinasyon başına TL (42 kombinasyon = 84 TL)
+kuponlar:                      # günün 4 kuponu
+  guvenli_min_oran: 1.50
+  guvenli_max_oran: 1.65       # 1.50'yi fazla geçmesin
+  karisik_min_oran: 8
+  karisik_max_oran: 10
+  karisik_min_olasilik: 0.30   # karışık kupona girecek seçimin en düşük olasılığı
+  karisik_max_mac: 12
