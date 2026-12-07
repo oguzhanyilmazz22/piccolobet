@@ -57,10 +57,10 @@ def pool(day: str, now_utc: str | None = None) -> pd.DataFrame:
     eng = engine()
     p = pd.read_sql("""SELECT p.fixture_id, f.time, f.kickoff_utc, p.home, p.away, p.league, p.market, p.outcome, p.prob,
                        p.cur_odds AS odds, p.p_dc, p.p_odds, p.p_sim, 'P' AS src
-                       FROM predictions p JOIN fixtures f USING(fixture_id) WHERE p.run_date=:d""", eng, params={"d": day})
+                       FROM predictions p JOIN fixtures f USING(fixture_id) WHERE f.date=:d""", eng, params={"d": day})
     s = pd.read_sql("""SELECT s.fixture_id, f.time, f.kickoff_utc, s.home, s.away, s.league, s.kind AS market, s.selection AS outcome,
                        s.prob, s.odds, 'S' AS src FROM special_predictions s JOIN fixtures f USING(fixture_id)
-                       WHERE s.run_date=:d""", eng, params={"d": day})
+                       WHERE f.date=:d""", eng, params={"d": day})
     d = pd.concat([p, s], ignore_index=True)
     d = d[d["odds"].notna() & (d["odds"] > 1.01) & (d["kickoff_utc"] > now_utc)]
     return d

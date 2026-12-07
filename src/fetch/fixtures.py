@@ -222,7 +222,18 @@ def fetch_today(day: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     cfg = load_config()
     day = day or datetime.now(ZoneInfo(cfg["timezone"])).strftime("%Y-%m-%d")
     js = fetch_nesine()
-    fx, od = parse_bulletin(js, day) if js is not None else (pd.DataFrame(), pd.DataFrame())
+    fx, od = parse_bulletin(js, None) if js is not None else (pd.DataFrame(), pd.DataFrame())
+    if not fx.empty:   # bugünün maçları + güncel Spor Toto programındaki maçlar (önceden tahmin için)
+        try:
+            from src.fetch.sportoto import fetch_program, program_codes
+            fetch_program()
+            codes = program_codes()
+        except Exception as e:
+            log.warning("Spor Toto programı okunamadı: %s", e)
+            codes = set()
+        keep = (fx["date"] == day) | fx["ext_id"].astype(str).isin(codes)
+        od = od[od["fixture_id"].isin(fx.loc[keep, "fixture_id"])]
+        fx = fx[keep]
     if fx.empty:
         log.warning("Nesine'den maç gelmedi — football-data.co.uk fikstürleri deneniyor")
         fx, od = fetch_footballdata_fixtures(day)

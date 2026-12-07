@@ -68,7 +68,10 @@ def reason_text(mt, r, mv) -> str:
 def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     cfg = load_config()
     markets = get_markets(cfg["markets"])
-    fx = pd.read_sql("SELECT * FROM fixtures WHERE date=:d", engine(), params={"d": day})
+    from src.fetch.sportoto import program_codes
+    codes = program_codes()   # Spor Toto programındaki maçlar, tarihleri ileride olsa da önceden tahmin edilir
+    fx = pd.read_sql("SELECT * FROM fixtures WHERE date=:d OR ext_id IN (%s)" % (",".join(f"'{c}'" for c in codes) or "''"),
+                     engine(), params={"d": day})
     # Başlamış maçların tahminleri dondurulur: yalnız henüz başlamamış maçlar yeniden hesaplanır
     now_utc = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
     started = fx["kickoff_utc"].fillna("") <= now_utc
@@ -182,7 +185,8 @@ def save_predictions(df: pd.DataFrame, day: str, kickoff: dict):
                    prob, p_dc, p_odds, p_sim, sim_n, open_odds, cur_odds, value, agreement)
                    VALUES (:run_date,:fixture_id,:league,:kickoff,:home,:away,:market,:outcome,:is_pick,:prob,:p_dc,
                    :p_odds,:p_sim,:sim_n,:open_odds,:cur_odds,:value,:agreement)
-                   ON CONFLICT(fixture_id, market, outcome) DO UPDATE SET prob=excluded.prob, is_pick=excluded.is_pick,
+                   ON CONFLICT(fixture_id, market, outcome) DO UPDATE SET run_date=excluded.run_date, prob=excluded.prob,
+                   is_pick=excluded.is_pick,
                    cur_odds=excluded.cur_odds, value=excluded.value, agreement=excluded.agreement,
                    p_dc=excluded.p_dc, p_sim=excluded.p_sim, sim_n=excluded.sim_n""",
                 {**{k: (None if isinstance(v, float) and np.isnan(v) else v) for k, v in r.items()},

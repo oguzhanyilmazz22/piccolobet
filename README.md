@@ -84,6 +84,13 @@ işleri yoğunlukta 5–30 dk gecikebilir. Elle çalıştırma: Actions → "Pic
 Yalnızca başlamamış maçlar kullanılır; kupondaki bir maç başlayınca kupon donar. Başlamış maçların tahminleri de
 sonraki güncellemelerde değişmez (sonuç işaretleri maç öncesi tahmini gösterir).
 
+## Spor Toto (🎯 Spor Toto sekmesi)
+
+Haftalık program Nesine Spor Toto servisinden alınır (hafta sonu Süper Lig + 5 büyük lig, hafta içi UEFA kupaları).
+Programdaki maçlar Nesine bülten koduyla tahminlerimize bağlanır ve son oynama tarihinden önce — maç günü
+ileride olsa bile — tahmin edilir. Sekmede her maç için 1/0/2 olasılıklarımız, halkın oynama dağılımı, tek ve
+önerilen kupon (en kararsız 4 maça çifte) ile tutma olasılıkları gösterilir. Verisi olmayan maça tahmin yapılmaz.
+
 ## UEFA kupaları (Şampiyonlar / Avrupa / Konferans Ligi)
 
 Takımlar farklı liglerden geldiği için ligler arası güç ClubElo puanlarıyla ölçülür (xgabora derlemesi; son

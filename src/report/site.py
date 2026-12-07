@@ -81,9 +81,9 @@ def _match(r):
 def load_day(day):
     eng = engine()
     pk = pd.read_sql("SELECT p.*, f.time, f.fthg, f.ftag, f.status AS fstatus FROM predictions p JOIN fixtures f USING(fixture_id) "
-                     "WHERE p.run_date=:d AND p.is_pick=1", eng, params={"d": day})
+                     "WHERE f.date=:d AND p.is_pick=1", eng, params={"d": day})
     sp = pd.read_sql("SELECT s.*, f.time, f.fthg, f.ftag, f.status AS fstatus FROM special_predictions s JOIN fixtures f USING(fixture_id) "
-                     "WHERE s.run_date=:d", eng, params={"d": day})
+                     "WHERE f.date=:d", eng, params={"d": day})
     return pk, sp
 
 
@@ -101,7 +101,8 @@ def perf_html() -> str:
     from src import coupons as C
     from src.models import banko as BK
     eng = engine()
-    pk = pd.read_sql("SELECT run_date, market, prob, p_dc, p_odds, p_sim, hit FROM predictions WHERE is_pick=1 AND hit IS NOT NULL", eng)
+    pk = pd.read_sql("SELECT f.date AS run_date, p.market, p.prob, p.p_dc, p.p_odds, p.p_sim, p.hit FROM predictions p "
+                     "JOIN fixtures f USING(fixture_id) WHERE p.is_pick=1 AND p.hit IS NOT NULL", eng)
     cut30 = (pd.Timestamp.today().normalize() - pd.Timedelta(days=30)).strftime("%Y-%m-%d")
     try:
         cps = pd.read_sql("SELECT * FROM coupons WHERE date >= :d ORDER BY date", eng, params={"d": cut30})
@@ -212,7 +213,7 @@ def ticker_html(day: str) -> str:
     now_utc = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
     pk = pd.read_sql("""SELECT p.fixture_id, p.market, p.outcome, p.prob, p.hit, f.time, f.kickoff_utc, f.home, f.away,
                         f.fthg, f.ftag, f.status FROM predictions p JOIN fixtures f USING(fixture_id)
-                        WHERE p.run_date=:d AND p.is_pick=1""", eng, params={"d": day})
+                        WHERE f.date=:d AND p.is_pick=1""", eng, params={"d": day})
     if pk.empty:
         return ""
     best = pk.loc[pk.groupby("fixture_id")["prob"].idxmax()].sort_values(["time", "home"])
@@ -235,6 +236,50 @@ def ticker_html(day: str) -> str:
     return (f"<div class='tk' title='Skorlar maç saatlerinde saatte bir güncellenir'><div class='tk-track' style='animation-duration:{secs}s'>"
             f"<span class='tk-half'>{track}<span class='tk-sep'>│</span></span><span class='tk-half' aria-hidden='true'>{track}"
             f"<span class='tk-sep'>│</span></span></div></div>")
+
+
+def sportoto_html() -> str:
+    """Güncel Spor Toto programı: bizim 1/0/2 olasılıklarımız, halkın oynama yüzdesi, tek ve çifte önerisi."""
+    from src.fetch.sportoto import load_program
+    p = load_program()
+    if p.empty:
+        return "<p class='muted'>Spor Toto programı henüz alınamadı.</p>"
+    lab = {"1": "1", "X": "0", "2": "2"}
+    has = p["p1"].notna()
+    # en belirsiz 4 maça çifte (en olası iki sonuç), diğerlerine tek
+    p["pmax"] = p[["p1", "pX", "p2"]].max(axis=1)
+    doubles = set(p[has].nsmallest(4, "pmax")["match_no"])
+    rows, single_prob, combo_prob = [], 1.0, 1.0
+    for r in p.itertuples():
+        if pd.isna(r.p1):
+            why = "veri yok" if r.fixture_id is None or pd.isna(r.fixture_id) else (r.veri_notu or "tahmin yok").replace("yetersiz veri: ", "")
+            rows.append([r.match_no, f"<b>{E(r.name)}</b><br><small>{E(r.date or '')} {E(r.time or '')}</small>", "—", "—", "—",
+                         f"{r.pct1:.0f} / {r.pct0:.0f} / {r.pct2:.0f}", f"<small class='muted'>{E(why)}</small>", "—", "⏳"])
+            continue
+        probs = {"1": r.p1, "X": r.pX, "2": r.p2}
+        order = sorted(probs, key=probs.get, reverse=True)
+        single = order[0]
+        single_prob *= probs[single]
+        pick2 = order[:2] if r.match_no in doubles else [single]
+        combo_prob *= sum(probs[o] for o in pick2)
+        res = None
+        if pd.notna(r.fthg):
+            res = "1" if r.fthg > r.ftag else ("X" if r.fthg == r.ftag else "2")
+        mark = _mark(None) if res is None else _mark(int(res == single), f"{int(r.fthg)}-{int(r.ftag)}")
+        cells = [f"<b>{_p(probs[o])}</b>" if o == single else _p(probs[o]) for o in ("1", "X", "2")]
+        rows.append([r.match_no, f"<b>{E(r.name)}</b><br><small>{E(r.date or '')} {E(r.time or '')}</small>", *cells,
+                     f"{r.pct1:.0f} / {r.pct0:.0f} / {r.pct2:.0f}", f"<b>{lab[single]}</b>",
+                     "<b>" + "-".join(lab[o] for o in pick2) + "</b>" + (" <small>(çifte)</small>" if len(pick2) > 1 else ""), mark])
+    n_pred = int(has.sum())
+    head = (f"<p class='lead'>Program {int(p['pno'].iloc[0])} · son oynama {E(str(p['last_play'].iloc[0]))}. "
+            "Olasılıklar bizim modelimizden (0 = beraberlik); <b>Halk %</b> Nesine'de oynayanların dağılımı. "
+            f"{n_pred}/15 maça tahmin var; veri olmayan maçlara tahmin yapılmaz.</p>")
+    summ = (f"<div class='sum'><div>Tek kolon (her maçta en olası sonuç)<br><b>tutma olasılığı {_p1(single_prob) if single_prob >= .001 else '%0.1’den az'}</b>"
+            f" <small>({n_pred} maç)</small></div><div>Önerilen kupon: {len(doubles)} çifte + {n_pred - len(doubles)} tek = "
+            f"<b>{2 ** len(doubles)} kolon</b><br><b>tutma olasılığı {_p1(combo_prob)}</b></div></div>")
+    return head + summ + _table(["No", "Maç", "1", "0", "2", "Halk % (1/0/2)", "Tek", "Önerilen", "Sonuç"], rows) + \
+        "<p class='muted'><small>Spor Toto'da 15 maçın hepsini bilmek gerekir; tek tek olasılıklar yüksek olsa bile toplam tutma ihtimali düşüktür. " \
+        "Çifte, modelin en kararsız olduğu 4 maça konur.</small></p>"
 
 
 def no_data_html(day: str) -> str:
@@ -410,6 +455,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
                     "Oranlar düşüktür (çoğu 1.05–1.20); bazı çifte şans seçeneklerinin oranı bültende kapalı olabilir.</p>").replace(",", ".")
     sections = [
         ("kupon", "🎟️ Kuponlar", coupons_html(day)),
+        ("toto", "🎯 Spor Toto", sportoto_html()),
         ("banko", "✅ Banko", bk_lead + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], bk_rows)),
         ("guvenli", "🛡️ Güvenli Seçimler",
          "<p class='lead'>Riski en düşük, tutma olasılığı en yüksek seçimler (tüm bahis türleri + korner). "
