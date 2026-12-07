@@ -14,7 +14,7 @@ from src.config import RAW, get_logger
 
 log = get_logger("results_wiki")
 API = "https://en.wikipedia.org/w/api.php"
-UA = {"User-Agent": "futbol-ajan/1.0 (personal non-commercial football stats; ~10 requests/day) python-requests"}
+UA = {"User-Agent": "futbol-ajan/1.0 (personal non-commercial football stats; ~100 requests/day, cached) python-requests"}
 
 PAGES = {
     "Premier League": "{y}–{y2} Premier League",
@@ -26,7 +26,27 @@ PAGES = {
     "Eredivisie": "{y}–{y2} Eredivisie",
     "Primeira Liga": "{y}–{y2} Primeira Liga",
     "Süper Lig": "{y}–{y2} Süper Lig",
+    "League One": "{y}–{y2} EFL League One",
+    "League Two": "{y}–{y2} EFL League Two",
+    "La Liga 2": "{y}–{y2} Segunda División",
+    "Serie B": "{y}–{y2} Serie B",
+    "2. Bundesliga": "{y}–{y2} 2. Bundesliga",
+    "Ligue 2": "{y}–{y2} Ligue 2",
+    "Belçika Pro Lig": "{y}–{y2} Belgian Pro League",
+    "Yunanistan Süper Lig": "{y}–{y2} Super League Greece",
+    "İskoçya Premiership": "{y}–{y2} Scottish Premiership",
+    "İskoçya Championship": "{y}–{y2} Scottish Championship",
+    "İskoçya League One": "{y}–{y2} Scottish League One",
+    "İskoçya League Two": "{y}–{y2} Scottish League Two",
 }
+
+
+def page_for(league: str) -> str | None:
+    """Normal lig veya veri toplanan lig için Wikipedia sayfa şablonu."""
+    if league in PAGES:
+        return PAGES[league]
+    from src.leagues import COLLECT_LEAGUES
+    return COLLECT_LEAGUES.get(league, {}).get("wiki")
 
 SCORE = re.compile(r"(\d+)\s*[–\-]\s*(\d+)")
 
@@ -104,7 +124,10 @@ def parse_matrix(w: str) -> tuple[list[tuple[str, str, int, int]], str | None]:
 
 
 def fetch_league(league: str, season_start: int) -> tuple[list[tuple[str, str, int, int]], str | None]:
-    title = PAGES[league].format(y=season_start, y2=f"{(season_start + 1) % 100:02d}")
+    tpl = page_for(league)
+    if not tpl:
+        return [], None
+    title = tpl.format(y=season_start, y2=f"{(season_start + 1) % 100:02d}")
     w = _wikitext(title)
     res, upd = parse_matrix(w)
     if not res:  # sonuçlar ayrı bir şablonda olabilir
@@ -122,7 +145,10 @@ def fetch_league(league: str, season_start: int) -> tuple[list[tuple[str, str, i
 
 def postponed(league: str, season_start: int) -> list[tuple[str, str]]:
     """Wikipedia matrisinde tarihi üstü çizili (<s>...</s>) maçlar = ertelendi."""
-    title = PAGES[league].format(y=season_start, y2=f"{(season_start + 1) % 100:02d}")
+    tpl = page_for(league)
+    if not tpl:
+        return []
+    title = tpl.format(y=season_start, y2=f"{(season_start + 1) % 100:02d}")
     texts = [_wikitext(title)]
     for t in dict.fromkeys(re.findall(r"\{\{\s*([^{}|\n]*?(?:results|table)[^{}|\n]*?)\s*[|}]", texts[0])):
         texts.append(_wikitext(f"Template:{t}"))

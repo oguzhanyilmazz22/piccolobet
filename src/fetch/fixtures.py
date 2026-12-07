@@ -22,8 +22,17 @@ log = get_logger("fixtures")
 URL = "https://bulten.nesine.com/api/bulten/getprebultenfull"
 UA = {"User-Agent": "Mozilla/5.0 (futbol-ajan; kisisel istatistik)", "Accept-Encoding": "gzip"}
 
-COUNTRY = {"Süper Lig": "TR", "Premier League": "ENG", "Championship": "ENG", "La Liga": "ES",
-           "Serie A": "IT", "Bundesliga": "DE", "Ligue 1": "FR", "Eredivisie": "NL", "Primeira Liga": "PT"}
+# Lig -> Nesine lig adının başladığı ülke adı (ülke kodu yerine ad: daha güvenilir)
+COUNTRY_NAME = {"Süper Lig": "türkiye", "Premier League": "ingiltere", "Championship": "ingiltere",
+                "League One": "ingiltere", "League Two": "ingiltere", "La Liga": "ispanya", "La Liga 2": "ispanya",
+                "Serie A": "italya", "Serie B": "italya", "Bundesliga": "almanya", "2. Bundesliga": "almanya",
+                "Ligue 1": "fransa", "Ligue 2": "fransa", "Eredivisie": "hollanda", "Primeira Liga": "portekiz",
+                "Belçika Pro Lig": "belçika", "Yunanistan Süper Lig": "yunanistan", "İskoçya Premiership": "iskoçya",
+                "İskoçya Championship": "iskoçya", "İskoçya League One": "iskoçya", "İskoçya League Two": "iskoçya"}
+
+
+def _lower_tr(s: str) -> str:
+    return s.replace("İ", "i").replace("I", "ı").lower()
 # Ek marketler (çizgili): Nesine MTID -> kod. Seçenek adı "Alt 9.5" / "Üst 9.5"
 SPECIAL_MTIDS = {216: "CRN", 155: "GOL"}   # 216 = toplam korner A/Ü, 155 = 4.5/5.5/6.5 gol A/Ü
 HTFT_ORDER = ["1/1", "1/X", "1/2", "X/1", "X/X", "X/2", "2/1", "2/X", "2/2"]
@@ -31,9 +40,9 @@ HTFT_ORDER = ["1/1", "1/X", "1/2", "X/1", "X/X", "X/2", "2/1", "2/X", "2/2"]
 SCORE_ORDER = [(1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2), (4, 0), (4, 1), (4, 2), (4, 3), (5, 0), (5, 1),
                (0, 0), (1, 1), (2, 2), (3, 3), (0, 1), (0, 2), (1, 2), (0, 3), (1, 3), (2, 3), (0, 4), (1, 4),
                (2, 4), (3, 4), (0, 5), (1, 5)]
-EXCLUDE = ("kupa", "kadın", "kadin", "u19", "u21", "u23", "gençler", "genc", "playoff", "2. lig", "3. lig",
-           "bundesliga 2", "serie b", "serie c", "ligue 2", "özel", "ozel", "next gen", "rfef", "federasyon",
-           "ulusal", "güney", "kuzey", "elit", "slb", "efl kupası")
+EXCLUDE = ("kupa", "kadın", "kadin", "u19", "u21", "u23", "gençler", "genc", "playoff", "play-off", "serie c",
+           "özel", "ozel", "next gen", "rfef", "federasyon", "ulusal", "güney", "kuzey", "elit", "slb",
+           "efl kupası", "hazırlık", "dostluk")
 
 
 def _current_teams() -> dict[str, list[str]]:
@@ -75,16 +84,26 @@ def parse_bulletin(js: dict, day: str | None = None) -> tuple[pd.DataFrame, pd.D
         if day and d != day:
             continue
         league = home = away = None
-        for lg in cfg["leagues"]:
-            if COUNTRY.get(lg) != cc:
-                continue
-            h = matcher.match(lg, e["HN"], cutoff=0.8)
-            a = matcher.match(lg, e["AN"], cutoff=0.8)
-            if h and a and h in teams.get(lg, []) and a in teams.get(lg, []):
-                league, home, away = lg, h, a
+        ln = _lower_tr(lname)
+        cand_lgs = [lg for lg in cfg["leagues"] if ln.startswith(COUNTRY_NAME.get(lg, "#"))]
+        # 1) birebir/takma ad eşleşmesi; 2) yoksa benzerlik — yalnız tek bir lig uyuyorsa
+        for strict in (True, False):
+            hits = []
+            for lg in cand_lgs:
+                h = matcher.match(lg, e["HN"], cutoff=0.85, strict=strict)
+                a = matcher.match(lg, e["AN"], cutoff=0.85, strict=strict)
+                if h and a and h in teams.get(lg, []) and a in teams.get(lg, []):
+                    hits.append((lg, h, a))
+            if len(hits) == 1 or (strict and hits):
+                league, home, away = hits[0]
                 break
+        collect = None
         if not league:
-            continue
+            from src.leagues import COLLECT_LEAGUES
+            collect = next((cl for cl, v in COLLECT_LEAGUES.items() if any(ln.startswith(k) for k in v["nesine"])), None)
+            if not collect:
+                continue
+            league, home, away = collect, e["HN"], e["AN"]   # veri toplama: ham adlarla kaydedilir
         fid = f"{league}|{d}|{home}|{away}"
         fx.append({"fixture_id": fid, "source": "nesine", "ext_id": str(e["C"]), "league": league, "date": d,
                    "time": ko.strftime("%H:%M"), "kickoff_utc": datetime.utcfromtimestamp(e["ESD"] / 1000).isoformat(),

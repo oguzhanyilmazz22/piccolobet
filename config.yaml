@@ -11,6 +11,18 @@ leagues:                       # başlangıç için veri kalitesi yüksek ligler
   - Ligue 1
   - Eredivisie
   - Primeira Liga
+  - League One
+  - League Two
+  - La Liga 2
+  - Serie B
+  - 2. Bundesliga
+  - Ligue 2
+  - Belçika Pro Lig
+  - Yunanistan Süper Lig
+  - İskoçya Premiership
+  - İskoçya Championship
+  - İskoçya League One
+  - İskoçya League Two
 markets: [MS, CS, KG, O15, O25, O35]
 run_time: "00:00, 06:00, 12:00, 18:00"   # Europe/Istanbul — 6 saatte bir güncelleme
 bildirim_saati: 12             # (opsiyonel Telegram) günde bir kez, bu saatteki çalışmada
@@ -28,6 +40,13 @@ banko:                         # yüksek isabet hedefli seçim kuralı (backtest
   min_prob: 0.88
   max_spread: 0.08             # üç modelin (Dixon-Coles, oran, benzer oran) en fazla farkı
   exclude_markets: [MS]        # maç sonucu test döneminde fazla iddialıydı
+
+veri_yeterlilik:               # "veri yoksa tahmin yok" kuralı
+  min_takim_maci: 8            # takımın son 365 gündeki en az lig maçı (iki takım için de); altıysa maça tahmin yapılmaz
+  min_korner_maci: 8           # korner tahmini için takım başına en az korner verili maç
+
+veri_toplama:                  # geçmiş verisi olmayan ligler: tahmin yok, yalnız veri biriktirilir
+  min_mac: 300                 # bu kadar sonuçlu maç birikince lig değerlendirmeye alınabilir
 
 kuponlar:                      # günün 4 kuponu
   guvenli_min_oran: 1.50

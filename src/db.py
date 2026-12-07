@@ -46,7 +46,8 @@ SCHEMA = [
 ]
 
 
-MIGRATIONS = {"matches": {"hc": "INTEGER", "ac": "INTEGER", "hthg": "INTEGER", "htag": "INTEGER"}}
+MIGRATIONS = {"matches": {"hc": "INTEGER", "ac": "INTEGER", "hthg": "INTEGER", "htag": "INTEGER"},
+              "fixtures": {"veri_notu": "TEXT"}}   # veri_notu: tahmin yapılmadıysa gerekçesi
 
 
 def engine():

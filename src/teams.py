@@ -15,7 +15,7 @@ ALIAS_FILE = DATA / "team_aliases.yaml"
 _STOP = {"fc", "cf", "afc", "sc", "sk", "jk", "fk", "as", "ac", "ss", "us", "cd", "ud", "sd", "rc",
          "rcd", "ca", "club", "de", "the", "calcio", "sv", "vfb", "vfl", "tsg", "bv", "fsv", "1",
          "1.", "sl", "osc", "ogc", "stade", "real", "a.s.", "a.ş.", "spor", "kulubu", "hotspur",
-         "albion", "and", "city", "united", "town", "county", "rovers", "wanderers", "athletic"}
+         "albion", "and", "city", "united", "town", "county", "rovers", "wanderers", "athletic", "utd"}
 # "city/united/real" gibi kelimeler kaldırılınca çakışma olmaması için önce tam ad denenir.
 
 BUILTIN = {
@@ -74,6 +74,22 @@ BUILTIN = {
     "sport lisboa e benfica": "Benfica", "sporting clube de braga": "Sp Braga", "sporting clube de portugal": "Sp Lisbon",
     "como 1907": "Como", "como": "Como", "internazionale milano": "Inter", "genoa": "Genoa", "parma calcio 1913": "Parma",
     "parma": "Parma",
+    # ek ligler (Wikipedia / Nesine -> football-data)
+    "s wednesday": "Sheffield Weds", "sheffield w": "Sheffield Weds", "s united": "Sheffield United",
+    "oh leuven": "Oud-Heverlee Leuven", "oud heverlee leuven": "Oud-Heverlee Leuven", "union sg": "St. Gilloise",
+    "union saint gilloise": "St. Gilloise", "royale union saint gilloise": "St. Gilloise", "ofi": "OFI Crete",
+    "ofi crete": "OFI Crete", "volos": "Volos NFC", "aek athens": "AEK", "aek atina": "AEK",
+    "olympiacos": "Olympiakos", "olympiakos": "Olympiakos", "panathinaikos": "Panathinaikos",
+    "inverness caledonian thistle": "Inverness C", "inverness ct": "Inverness C", "airdrieonians": "Airdrie Utd",
+    "queen of the south": "Queen of Sth", "raith rovers": "Raith Rvs", "bristol rovers": "Bristol Rvs",
+    "peterborough united": "Peterboro", "peterborough": "Peterboro", "mk dons": "Milton Keynes Dons",
+    "milton keynes dons": "Milton Keynes Dons", "greuther furth": "Greuther Furth", "spvgg greuther furth": "Greuther Furth",
+    "hertha bsc": "Hertha", "hertha berlin": "Hertha", "1 fc nurnberg": "Nurnberg", "nurnberg": "Nurnberg",
+    "1 fc kaiserslautern": "Kaiserslautern", "karlsruher sc": "Karlsruhe", "fc magdeburg": "Magdeburg",
+    "vfl osnabruck": "Osnabruck", "hannover 96": "Hannover", "sv darmstadt 98": "Darmstadt", "vfl bochum": "Bochum",
+    "sint truiden": "St Truiden", "sint truidense": "St Truiden", "standard liege": "Standard",
+    "royal antwerp": "Antwerp", "krc genk": "Genk", "kaa gent": "Gent", "kv mechelen": "Mechelen",
+    "sporting charleroi": "Charleroi", "kv kortrijk": "Kortrijk", "raal la louviere": "RAAL La Louviere",
     "galatasaray": "Galatasaray", "fenerbahçe": "Fenerbahce", "fenerbahce": "Fenerbahce",
     "beşiktaş": "Besiktas", "besiktas": "Besiktas", "trabzonspor": "Trabzonspor",
     "başakşehir": "Buyuksehyr", "basaksehir": "Buyuksehyr", "istanbul başakşehir": "Buyuksehyr",
@@ -131,9 +147,11 @@ class TeamMatcher:
         self.aliases = load_aliases()
         self.unmatched: set[tuple[str, str]] = set()
 
-    def match(self, league: str, name: str, cutoff: float = 0.72, add_new: bool = False) -> str | None:
+    def match(self, league: str, name: str, cutoff: float = 0.72, add_new: bool = False,
+              strict: bool = False) -> str | None:
         """Kanonik adı döndürür. add_new=True ise eşleşmeyen takım (ör. ligе yeni çıkan) kendi
-        adıyla bilinenler listesine eklenir ve döndürülür."""
+        adıyla bilinenler listesine eklenir ve döndürülür. strict=True: yalnız birebir / takma ad /
+        çekirdek ad eşleşmesi (benzerlik tahmini yok) — aynı ülkeden birden çok lig varken kullanılır."""
         cands = self.known.setdefault(league, [])
         n = norm(name)
         n2 = _strip_affix(n)
@@ -141,7 +159,7 @@ class TeamMatcher:
             if norm(c) in (n, n2):
                 return c
         for key in (n, n2):
-            if key in self.aliases and (self.aliases[key] in cands or not cands):
+            if key in self.aliases and (self.aliases[key] in cands or (not cands and not strict)):
                 return self.aliases[key]
         core = _core(name)
         core_map = {}
@@ -149,6 +167,15 @@ class TeamMatcher:
             core_map.setdefault(_core(c), c)
         if core in core_map:
             return core_map[core]
+        if strict:
+            return None
+        # Kısa ad uzun adın içinde: "Bielefeld" ⊂ "Arminia Bielefeld", "Inverness C" ⊂ "Inverness Caledonian ..."
+        toks = core.split()
+        sub = [c for cc, c in core_map.items()
+               if cc and all(any(t == x or (len(x) >= 1 and t.startswith(x)) for t in toks) for x in cc.split())
+               and any(t == x for t in toks for x in cc.split() if len(x) > 2)]
+        if len(set(sub)) == 1:
+            return sub[0]
         best = difflib.get_close_matches(core, list(core_map), n=1, cutoff=cutoff)
         if best:
             return core_map[best[0]]

@@ -32,6 +32,12 @@ def compute(fx: pd.DataFrame, mt: pd.DataFrame, open_o: dict, cur_o: dict, dcs: 
         tr = mt[(mt["league"] == lg) & (mt["date"] >= lo)]
         corner_models[lg] = fit_corner_model(tr, fx["date"].iloc[0], cfg["half_life_days"])
         shares[lg] = first_half_share(tr)
+    # "veri yoksa tahmin yok": takım başına son 365 günde yeterli korner verisi
+    min_c = (cfg.get("veri_yeterlilik", {}) or {}).get("min_korner_maci", 8)
+    rc = mt[(mt["date"] >= (pd.Timestamp(fx["date"].iloc[0]) - pd.Timedelta(days=365)).strftime("%Y-%m-%d"))
+            & mt["hc"].notna()]
+    ccnt = pd.concat([rc[["league", "home"]].rename(columns={"home": "t"}),
+                      rc[["league", "away"]].rename(columns={"away": "t"})]).value_counts()
     rows = []
     for f in fx.itertuples():
         od, cu = open_o.get(f.fixture_id, {}), cur_o.get(f.fixture_id, {})
@@ -61,8 +67,9 @@ def compute(fx: pd.DataFrame, mt: pd.DataFrame, open_o: dict, cur_o: dict, dcs: 
         for k, praw in sp["htft"].items():
             rows.append({**base, "kind": "IYMS", "selection": k, "prob": float(cal.predict("htft", [praw])[0]),
                          "odds": hfo.get(k), "extra": json.dumps({"xg": round(sp["lh"] + sp["la"], 2)})})
-        # Korner: bültendeki çizgiler (yoksa modelin standart çizgileri)
-        if cmu:
+        # Korner: bültendeki çizgiler (yoksa modelin standart çizgileri) — yalnız yeterli korner verisi varsa
+        corner_ok = min(int(ccnt.get((f.league, f.home_fd), 0)), int(ccnt.get((f.league, f.away_fd), 0))) >= min_c
+        if cmu and corner_ok:
             crn = {**od.get("CRN", {}), **cu.get("CRN", {})}
             lines = sorted({float(k.split()[1]) for k in crn}) or LIVE_CORNER_LINES[1:-1]
             pov = corner_over_probs(cmu, cdisp, lines)

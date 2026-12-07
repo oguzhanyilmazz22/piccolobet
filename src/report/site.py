@@ -206,6 +206,50 @@ def _spark(hist, start=1000.0):
             f"<polyline points='{pts}' fill='none' stroke='#1f6feb' stroke-width='2'/></svg>")
 
 
+def no_data_html(day: str) -> str:
+    """Tahmin yapılmayan maçlar: (1) takip edilen ligde yetersiz takım verisi, (2) veri toplanan ligler.
+    Bu maçlar için olasılık / seçim verilmez; yalnız bülten bilgisi ve veri birikimi gösterilir."""
+    from src.fetch.collect import progress
+    from src.leagues import COLLECT_LEAGUES
+    eng = engine()
+    out = ["<p class='lead'><b>Veri yoksa tahmin yok.</b> Bu sekmedeki maçlar için tahmin yapılmaz ve kuponlara girmez. "
+           "Yeterli veri biriktiğinde otomatik olarak normal analize alınırlar.</p>"]
+    f = pd.read_sql("SELECT time, league, home, away, veri_notu FROM fixtures WHERE date=:d AND veri_notu IS NOT NULL "
+                    "ORDER BY time", eng, params={"d": day})
+    out.append("<h4>Takip edilen liglerde yetersiz veri</h4>")
+    if f.empty:
+        out.append("<p class='muted'>Bugün yok — takip edilen liglerdeki tüm maçlar için yeterli veri var.</p>")
+    else:
+        out.append(_table(["Saat", "Maç", "Neden tahmin yok"],
+                          [[E(r.time), f"<b>{E(r.home)} – {E(r.away)}</b><br><small>{E(r.league)}</small>", E(r.veri_notu)]
+                           for r in f.itertuples()]))
+    c = pd.read_sql("""SELECT f.fixture_id, f.time, f.league, f.home, f.away, f.status, f.fthg, f.ftag FROM fixtures f
+                       WHERE f.date=:d AND f.league IN (%s) ORDER BY f.time""" % ",".join(f"'{k}'" for k in COLLECT_LEAGUES),
+                    eng, params={"d": day})
+    out.append("<h4>Veri toplanan ligler (TFF 1. Lig, TFF 2. Lig, Suudi Pro Lig)</h4>")
+    pr = progress()
+    bars = []
+    for lg, p in pr.items():
+        w = min(100, 100 * p["hazir"] / max(p["hedef"], 1))
+        bars.append(f"<div style='min-width:200px;flex:1'><b>{E(lg)}</b><br><div class='bar' style='width:100%'>"
+                    f"<i class='mid' style='width:{w:.0f}%'></i><b>{p['hazir']} / {p['hedef']}</b></div>"
+                    f"<small class='muted'>sonuçlu ve oranlı maç (toplanan: {p['toplanan']})</small></div>")
+    out.append("<div class='sum'>" + "".join(bars) + "</div>")
+    if c.empty:
+        out.append("<p class='muted'>Bugün bu liglerde bültende maç yok.</p>")
+    else:
+        from src.fetch.odds import odds_for
+        _, cur = odds_for(c["fixture_id"].tolist())
+        rows = []
+        for r in c.itertuples():
+            ms = cur.get(r.fixture_id, {}).get("MS", {})
+            odds = " · ".join(f"{k}: {_o(ms.get(k))}" for k in ("1", "X", "2")) if ms else "—"
+            sc = f"<b>{int(r.fthg)}-{int(r.ftag)}</b>" if pd.notna(r.fthg) else "⏳"
+            rows.append([E(r.time), f"<b>{E(r.home)} – {E(r.away)}</b><br><small>{E(r.league)}</small>", odds, sc])
+        out.append(_table(["Saat", "Maç", "Nesine oranı (1 · X · 2)", "Skor"], rows))
+    return "".join(out)
+
+
 def coupons_html(day: str, compact: bool = False) -> str:
     from src import coupons as C
     df = C.load(day)
@@ -326,6 +370,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
                              for r in g.sort_values("prob", ascending=False).itertuples())
             all_rows.append([E(t), _match(g.iloc[0]), _mark(None) if _score(g.iloc[0]) is None else f"<b>{_score(g.iloc[0])}</b>", cells])
 
+    veri_html = no_data_html(day)
     bh, six = ss.get("bh", {}), ss.get("six", {})
     now = datetime.now(tz).strftime("%d.%m.%Y %H:%M")
     dd = datetime.strptime(day, "%Y-%m-%d").strftime("%d.%m.%Y")
@@ -377,6 +422,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
          "en olası %10'luk dilimde ~%4. Liste dönüş olasılığına göre sıralı.</p>"
          + _table(["Saat", "Maç", "1/2", "2/1", "1/0", "2/0", "0/0", "Skor"], hf_rows)),
         ("tum", "📋 Tüm Maçlar", _table(["Saat", "Maç", "Skor", "Her bahis türünde en olası seçim"], all_rows, "wide")),
+        ("veri", "📥 Veri Yetersiz", veri_html),
         ("dun", "🕘 Dün", yesterday_html(day)),
         ("perf", "📊 Performans", perf_html()),
     ]

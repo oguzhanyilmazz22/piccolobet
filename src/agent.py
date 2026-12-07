@@ -74,13 +74,32 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     started = fx["kickoff_utc"].fillna("") <= now_utc
     if started.any():
         log.info("Başlamış %d maçın tahmini donduruldu", int(started.sum()))
-    fx = fx[~started]
+    fx = fx[~started & fx["league"].isin(cfg["leagues"])]   # veri toplanan ligler tahmine girmez
     if fx.empty:
         return pd.DataFrame(), 0
     from src.fetch.odds import odds_for
     open_o, cur_o = odds_for(fx["fixture_id"].tolist())
     mt = load_matches(played_only=True)
     mt = mt[mt["date"] < day]
+    # --- "veri yoksa tahmin yok": iki takımın da bu ligde son 365 günde yeterli maçı olmalı ---
+    vy = cfg.get("veri_yeterlilik", {}) or {}
+    min_n = vy.get("min_takim_maci", 8)
+    recent = mt[mt["date"] >= (pd.Timestamp(day) - pd.Timedelta(days=365)).strftime("%Y-%m-%d")]
+    cnt = pd.concat([recent[["league", "home"]].rename(columns={"home": "t"}),
+                     recent[["league", "away"]].rename(columns={"away": "t"})]).value_counts()
+    ok = []
+    for f in fx.itertuples():
+        nh, na = int(cnt.get((f.league, f.home_fd), 0)), int(cnt.get((f.league, f.away_fd), 0))
+        if nh < min_n or na < min_n:
+            why = f"yetersiz veri: {f.home} {nh} maç, {f.away} {na} maç (en az {min_n} gerekli)"
+            execute("UPDATE fixtures SET veri_notu=:w WHERE fixture_id=:f", {"w": why, "f": f.fixture_id})
+            log.info("Tahmin yapılmadı — %s – %s: %s", f.home, f.away, why)
+        else:
+            execute("UPDATE fixtures SET veri_notu=NULL WHERE fixture_id=:f", {"f": f.fixture_id})
+            ok.append(f.fixture_id)
+    fx = fx[fx["fixture_id"].isin(ok)]
+    if fx.empty:
+        return pd.DataFrame(), 0
     ens_path = MODELS_DIR / "ensemble.pkl"
     ens = Ensemble.load(ens_path) if ens_path.exists() else None
     if ens is None:
@@ -178,6 +197,8 @@ def run(day: str | None = None):
     from src.fetch.results import settle_predictions
     step("Geçmiş veri güncelleme", update_history)                 # 2) (1. adımın skorları da buradan gelir)
     step("Dünün sonuçlarını işleme", settle_predictions)            # 1)
+    from src.fetch.collect import settle_collect
+    step("Veri toplanan liglerin sonuçları", settle_collect)
     res = step("Bülten ve oranlar", lambda: fetch_today(day))      # 3) + 4)
     if res is not None and res[0].empty:
         notes.append("Bültende bugün için henüz başlamamış maç kalmadı ya da maç bulunamadı; liste günün daha önceki verisiyle gösteriliyor.")

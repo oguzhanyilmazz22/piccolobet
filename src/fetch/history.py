@@ -198,6 +198,28 @@ def load_current_results(leagues: list[str], matcher: TeamMatcher) -> pd.DataFra
     return df
 
 
+def _drop_shifted_duplicates(df: pd.DataFrame, max_days: int = 4) -> pd.DataFrame:
+    """Wikipedia/fikstür satırı (öncelik 2), aynı eşleşmenin güçlü kaynaktaki (football-data/xgabora)
+    satırından en fazla 4 gün farklı tarihliyse aynı maçtır: skoru eksik güçlü satıra aktarılır, kendisi atılır.
+    (Aynı eşleşme bir sezonda tekrar oynansa bile aralarında haftalar vardır.)"""
+    if df.empty or "_prio" not in df:
+        return df
+    df = df.reset_index(drop=True)
+    key = df["league"] + "|" + df["home"] + "|" + df["away"]
+    weak = df.index[df["_prio"] >= 2]
+    strong = df.index[df["_prio"] <= 1]
+    if not len(weak) or not len(strong):
+        return df
+    w = pd.DataFrame({"wi": weak, "k": key[weak].values, "wd": pd.to_datetime(df.loc[weak, "date"]).values})
+    s = pd.DataFrame({"si": strong, "k": key[strong].values, "sd": pd.to_datetime(df.loc[strong, "date"]).values})
+    m = w.merge(s, on="k")
+    m = m[(m["wd"] - m["sd"]).abs().dt.days <= max_days]
+    for r in m.itertuples():
+        if pd.isna(df.at[r.si, "fthg"]) and pd.notna(df.at[r.wi, "fthg"]):
+            df.at[r.si, "fthg"], df.at[r.si, "ftag"] = df.at[r.wi, "fthg"], df.at[r.wi, "ftag"]
+    return df.drop(index=m["wi"].unique()).reset_index(drop=True)
+
+
 def build(first_season: int | None = None) -> pd.DataFrame:
     cfg = load_config()
     y = season_start_year()
@@ -212,6 +234,7 @@ def build(first_season: int | None = None) -> pd.DataFrame:
     if matcher.unmatched:
         log.warning("Eşleşmeyen takımlar (data/team_aliases.yaml'a eklenebilir): %s", sorted(matcher.unmatched))
     df = pd.concat([fd, base, cur], ignore_index=True)
+    df = _drop_shifted_duplicates(df)
     df["match_id"] = df["league"] + "|" + df["date"] + "|" + df["home"] + "|" + df["away"]
     # Aynı maç birden çok kaynakta: öncelik football-data > xgabora > wikipedia; eksik alanlar
     # sıradaki kaynaktan doldurulur (groupby.first boş olmayan ilk değeri alır)
