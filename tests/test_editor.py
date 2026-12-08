@@ -13,3 +13,16 @@ def test_normalize_selection():
 def test_split_teams():
     assert _split_teams("Galatasaray - Fenerbahçe") == ("Galatasaray", "Fenerbahçe")
     assert _split_teams("Real Madrid vs Barcelona") == ("Real Madrid", "Barcelona")
+
+
+def test_infer_line():
+    from src.fetch.editor import infer_line
+    assert infer_line("Galatasaray - Fenerbahçe : KG Var") == ("Galatasaray - Fenerbahçe", "KG", "Var", "")
+    assert infer_line("Arsenal - Real Madrid : 1 // evinde güçlü") == ("Arsenal - Real Madrid", "MS", "1", "evinde güçlü")
+    assert infer_line("Barcelona - Man City : 2.5 Üst")[1:3] == ("O25", "Üst")
+    assert infer_line("Liverpool - Porto : 1X")[1:3] == ("CS", "1X")
+    assert infer_line("Napoli - Brugge : Korner Üst 9.5")[1:3] == ("KORNER", "Üst 9.5")
+    assert infer_line("Bayern - Dortmund : İY/MS 1/0")[1:3] == ("IYMS", "1/X")
+    assert infer_line("Bayern - Dortmund : 2/1")[1:3] == ("IYMS", "2/1")
+    assert infer_line("Roma - Sporting : 0")[1:3] == ("MS", "X")
+    assert infer_line("saçma satır") is None

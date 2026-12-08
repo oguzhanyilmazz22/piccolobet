@@ -69,6 +69,41 @@ def normalize_selection(market: str, sel: str) -> str | None:
     return None
 
 
+def infer_line(line: str) -> tuple[str, str, str, str] | None:
+    """Toplu satır: 'Ev - Deplasman : seçim // yorum' -> (maç, bahis kodu, seçim (normalize), yorum).
+    Bahis türü seçimden anlaşılır: 1/0/2 -> MS, 1X -> ÇŞ, KG Var -> KG, 2.5 Üst -> Gol, Korner ..., İY/MS ..."""
+    raw = (line or "").strip()
+    if not raw:
+        return None
+    comment = ""
+    if "//" in raw:
+        raw, comment = raw.split("//", 1)
+    m = re.match(r"^(.+?)\s*[:|=]\s*(.+)$", raw.strip())
+    if not m:
+        return None
+    match_text, sel = m.group(1).strip(), m.group(2).strip()
+    low = norm(sel)
+    market, rest = None, sel
+    if low.startswith(("korner", "corner", "kor ")):
+        market, rest = "KORNER", re.sub(r"(?i)^(korner|corner|kor)\s*", "", sel)
+    elif low.startswith(("iy ms", "iyms", "iy/ms", "htft")) or re.match(r"^\s*[12xX0]\s*/\s*[12xX0]\s*$", sel):
+        market, rest = "IYMS", re.sub(r"(?i)^\s*(i̇y/ms|iy/ms|iyms|iy ms|htft)\s*", "", sel)
+    elif low.startswith("kg") or low in ("var", "yok"):
+        market = "KG"
+    else:
+        g = re.search(r"([123])[.,]5", sel)
+        if g and ("ust" in low or "alt" in low or "over" in low or "under" in low):
+            market = {"1": "O15", "2": "O25", "3": "O35"}[g.group(1)]
+        elif re.sub(r"[\s\-]", "", low.replace("0", "x")) in ("1x", "x1", "12", "21", "x2", "2x") and len(low.replace(" ", "")) >= 2:
+            market = "CS"
+        elif re.sub(r"^ms\s*", "", low) in ("1", "x", "0", "2"):
+            market, rest = "MS", re.sub(r"(?i)^ms\s*", "", sel)
+    if not market:
+        return None
+    out = normalize_selection(market, rest)
+    return (match_text, market, out, comment.strip()) if out else None
+
+
 def _split_teams(t: str) -> tuple[str, str] | None:
     parts = re.split(r"\s+[-–—]\s+|\s+vs\.?\s+|\s*[-–—]\s*", (t or "").strip(), maxsplit=1)
     return (parts[0], parts[1]) if len(parts) == 2 else None
@@ -87,13 +122,18 @@ def _parse_date(s: str) -> str | None:
         return None
 
 
-def match_fixture(match_text: str, date: str) -> str | None:
-    """Editörün yazdığı 'Ev - Deplasman' metnini o tarihteki (±1 gün) bülten maçına eşle."""
+def match_fixture(match_text: str, date: str | None, after: str | None = None) -> str | None:
+    """Editörün yazdığı 'Ev - Deplasman' metnini bülten maçına eşle: tarih varsa ±1 gün,
+    yoksa gönderim gününden itibaren 7 gün içinde."""
     teams = _split_teams(match_text)
-    if not teams or not date:
+    if not teams or not (date or after):
         return None
-    lo = (pd.Timestamp(date) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-    hi = (pd.Timestamp(date) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    if date:
+        lo = (pd.Timestamp(date) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        hi = (pd.Timestamp(date) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    else:
+        lo = pd.Timestamp(after).strftime("%Y-%m-%d")
+        hi = (pd.Timestamp(after) + pd.Timedelta(days=7)).strftime("%Y-%m-%d")
     fx = pd.read_sql("SELECT fixture_id, home, away, home_fd, away_fd FROM fixtures WHERE date BETWEEN :a AND :b",
                      engine(), params={"a": lo, "b": hi})
     best, best_s = None, 0.0
@@ -165,21 +205,39 @@ def sync() -> int:
         return 0
     if df.empty:
         return 0
-    cols = list(df.columns)   # Zaman damgası, Maç, Maç tarihi, Bahis türü, Seçim, Kısa yorum
-    n = 0
+    cols = list(df.columns)   # Zaman damgası, Maç, Maç tarihi, Bahis türü, Seçim, Kısa yorum, [Toplu tahminler]
+    bulk_col = next((i for i, c in enumerate(cols) if "toplu" in c.lower() or "tahminler" in c.lower()), None)
+    items = []   # (pick_id, ts, maç, tarih, etiket, seçim_ham, yorum, market, outcome)
     for row in df.itertuples(index=False):
-        ts, match_text, mdate, mlabel, sel = row[0], row[1], row[2], row[3], row[4]
-        comment = row[5] if len(cols) > 5 else ""
-        if not ts or not match_text:
+        ts = row[0]
+        if not ts:
             continue
-        pid = f"{ts}|{match_text}|{mlabel}|{sel}"
-        date = _parse_date(mdate)
-        market = MARKET_MAP.get(mlabel.strip().lower().replace("i̇", "i"), MARKET_MAP.get(mlabel.strip().lower()))
-        outcome = normalize_selection(market, sel) if market else None
+        if len(row) > 4 and row[1] and row[4]:   # tekli giriş
+            mlabel, sel = row[3], row[4]
+            market = MARKET_MAP.get(mlabel.strip().lower().replace("i̇", "i"), MARKET_MAP.get(mlabel.strip().lower()))
+            items.append((f"{ts}|{row[1]}|{mlabel}|{sel}", ts, row[1], _parse_date(row[2]), mlabel, sel,
+                          row[5] if len(row) > 5 else "", market, normalize_selection(market, sel) if market else None))
+        if bulk_col is not None and row[bulk_col]:   # toplu giriş: her satır bir tahmin
+            for ln in str(row[bulk_col]).splitlines():
+                inf = infer_line(ln)
+                if not ln.strip():
+                    continue
+                if inf is None:
+                    items.append((f"{ts}|{ln.strip()}", ts, ln.strip(), None, "?", ln.strip(), "anlaşılamadı", None, None))
+                    continue
+                mt, market, outcome, com = inf
+                label = {"MS": "Maç Sonucu", "CS": "Çifte Şans", "KG": "Karşılıklı Gol", "O15": "1.5 Gol", "O25": "2.5 Gol",
+                         "O35": "3.5 Gol", "KORNER": "Korner", "IYMS": "İY/MS"}[market]
+                items.append((f"{ts}|{ln.strip()}", ts, mt, None, label, outcome, com, market, outcome))
+    n = 0
+    for pid, ts, match_text, date, mlabel, sel, comment, market, outcome in items:
         old = pd.read_sql("SELECT fixture_id, hit FROM editor_picks WHERE pick_id=:p", engine(), params={"p": pid})
         if len(old) and pd.notna(old["hit"].iloc[0]):
             continue   # sonuçlanmış seçim değişmez
-        fid = old["fixture_id"].iloc[0] if len(old) and old["fixture_id"].iloc[0] else match_fixture(match_text, date)
+        sub_day = _parse_date(str(ts).split(" ")[0])
+        fid = old["fixture_id"].iloc[0] if len(old) and old["fixture_id"].iloc[0] else match_fixture(match_text, date, sub_day)
+        if fid and not date:
+            date = pd.read_sql("SELECT date FROM fixtures WHERE fixture_id=:f", engine(), params={"f": fid})["date"].iloc[0]
         src = odds = prob = hit = None
         if fid and market and outcome:
             src, odds, prob = _lookup(fid, market, outcome)
@@ -187,7 +245,7 @@ def sync() -> int:
         execute("""INSERT OR REPLACE INTO editor_picks (pick_id, submitted, match_text, match_date, market_label, selection,
                    comment, fixture_id, market, outcome, src, odds, model_prob, hit) VALUES (:p,:ts,:mt,:d,:ml,:s,:c,:f,:m,:o,
                    :src,:odds,:prob,:hit)""",
-                {"p": pid, "ts": ts, "mt": match_text, "d": date, "ml": mlabel, "s": sel, "c": comment, "f": fid,
+                {"p": pid, "ts": ts, "mt": match_text, "d": date or sub_day, "ml": mlabel, "s": sel, "c": comment, "f": fid,
                  "m": market, "o": outcome, "src": src, "odds": odds, "prob": prob, "hit": hit})
         n += 1
     log.info("Editör seçimleri güncellendi: %d", n)
