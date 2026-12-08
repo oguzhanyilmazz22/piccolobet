@@ -26,3 +26,19 @@ def test_infer_line():
     assert infer_line("Bayern - Dortmund : 2/1")[1:3] == ("IYMS", "2/1")
     assert infer_line("Roma - Sporting : 0")[1:3] == ("MS", "X")
     assert infer_line("saçma satır") is None
+
+
+def test_infer_line_kombine_ve_serbest_cizgi():
+    from src.fetch.editor import infer_line, _legs_from_outcome, leg_hit
+    # editörün gerçek girişleri (08.12.2026)
+    assert infer_line("Roma-Sporting Lisbon :KG var")[1:3] == ("KG", "Var")
+    assert infer_line("Barcelona-M.City:KG VAR 2.5 ÜST")[1:3] == ("KOMBI", "KG Var + 2.5 Üst")
+    assert infer_line("Napoli-Club Brugge: 4.5 Alt ")[:3] == ("Napoli-Club Brugge", "GOL", "Alt 4.5")
+    assert infer_line("Bayern Münih- Slavia Prag:1 ve 2.5 üst ")[1:3] == ("KOMBI", "MS 1 + 2.5 Üst")
+    assert infer_line("Aek-Galatasaray: 2.5 üst ")[1:3] == ("O25", "Üst")
+    assert infer_line("A - B : X2 & KG Yok")[1:3] == ("KOMBI", "ÇŞ X2 + KG Yok")
+    assert infer_line("A - B : 1 2.5 üst saçma") is None
+    legs = _legs_from_outcome("KOMBI", "MS 1 + 2.5 Üst")
+    assert legs == [("MS", "1"), ("GOL", "Üst 2.5")]
+    assert all(leg_hit(l, 3, 0) for l in legs) and not all(leg_hit(l, 2, 0) for l in legs)
+    assert leg_hit(("GOL", "Alt 4.5"), 2, 2) and not leg_hit(("GOL", "Alt 4.5"), 3, 2)

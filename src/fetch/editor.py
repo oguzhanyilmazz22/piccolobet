@@ -88,20 +88,113 @@ def infer_line(line: str) -> tuple[str, str, str, str] | None:
         market, rest = "KORNER", re.sub(r"(?i)^(korner|corner|kor)\s*", "", sel)
     elif low.startswith(("iy ms", "iyms", "iy/ms", "htft")) or re.match(r"^\s*[12xX0]\s*/\s*[12xX0]\s*$", sel):
         market, rest = "IYMS", re.sub(r"(?i)^\s*(i̇y/ms|iy/ms|iyms|iy ms|htft)\s*", "", sel)
-    elif low.startswith("kg") or low in ("var", "yok"):
-        market = "KG"
     else:
-        g = re.search(r"([123])[.,]5", sel)
-        if g and ("ust" in low or "alt" in low or "over" in low or "under" in low):
-            market = {"1": "O15", "2": "O25", "3": "O35"}[g.group(1)]
-        elif re.sub(r"[\s\-]", "", low.replace("0", "x")) in ("1x", "x1", "12", "21", "x2", "2x") and len(low.replace(" ", "")) >= 2:
-            market = "CS"
-        elif re.sub(r"^ms\s*", "", low) in ("1", "x", "0", "2"):
-            market, rest = "MS", re.sub(r"(?i)^ms\s*", "", sel)
+        legs = parse_legs(sel)
+        if not legs:
+            return None
+        if len(legs) > 1:
+            return match_text, "KOMBI", " + ".join(leg_label(l) for l in legs), comment.strip()
+        kind, val = legs[0]
+        if kind == "GOL":
+            side, line = val.split()
+            code = {"1.5": "O15", "2.5": "O25", "3.5": "O35"}.get(line)
+            return (match_text, code, side, comment.strip()) if code else (match_text, "GOL", val, comment.strip())
+        return match_text, kind, val, comment.strip()
     if not market:
         return None
     out = normalize_selection(market, rest)
     return (match_text, market, out, comment.strip()) if out else None
+
+
+_TR = str.maketrans("üÜıIİşŞçÇğĞöÖ", "uuiiissccggoo")
+_LEG_ORDER = {"MS": 0, "CS": 1, "KG": 2, "GOL": 3}
+
+
+def parse_legs(sel: str) -> list[tuple[str, str]] | None:
+    """'KG VAR 2.5 ÜST', '1 ve 2.5 üst', '4.5 Alt', 'X2 & KG Yok' -> [(tür, değer), ...]; anlaşılmayan parça varsa None.
+    Türler: MS (1/X/2), CS (1X/12/X2), KG (Var/Yok), GOL ('Üst 2.5' — her çizgi)."""
+    s = " " + (sel or "").translate(_TR).lower() + " "
+    legs = []
+    m = re.search(r"(?:kg|karsilikli gol)\s*(var|yok)", s)
+    if m:
+        legs.append(("KG", m.group(1).capitalize()))
+        s = s[:m.start()] + " " + s[m.end():]
+    pat = r"(\d+)\s*[.,]\s*5\s*(?:gol\s*)?(ust|alt|over|under)|(ust|alt|over|under)\s*(\d+)\s*[.,]\s*5"
+    for g in re.finditer(pat, s):
+        n, side = (g.group(1), g.group(2)) if g.group(1) else (g.group(4), g.group(3))
+        legs.append(("GOL", f"{'Üst' if side in ('ust', 'over') else 'Alt'} {n}.5"))
+    s = re.sub(pat, " ", s)
+    rest = re.sub(r"\b(ve|and|ile|gol|ms|mac sonucu|cifte sans|cs)\b|[+&,;]", " ", s).strip()
+    if rest in ("var", "yok") and not any(k == "KG" for k, _ in legs):
+        legs.append(("KG", rest.capitalize()))
+    elif rest:
+        r = re.sub(r"[\s\-/]", "", rest.replace("0", "x"))
+        if r in ("1", "x", "2"):
+            legs.append(("MS", r.upper()))
+        elif r in ("1x", "x1", "12", "21", "x2", "2x"):
+            legs.append(("CS", {"1x": "1X", "x1": "1X", "12": "12", "21": "12", "x2": "X2", "2x": "X2"}[r]))
+        else:
+            return None
+    kinds = [k for k, _ in legs]
+    if not legs or any(kinds.count(k) > 1 for k in ("MS", "CS", "KG")):
+        return None
+    return sorted(legs, key=lambda l: _LEG_ORDER[l[0]])
+
+
+def leg_label(leg: tuple[str, str]) -> str:
+    k, v = leg
+    return {"MS": f"MS {v}", "CS": f"ÇŞ {v}", "KG": f"KG {v}"}.get(k) or " ".join(reversed(v.split()))
+
+
+def _legs_from_outcome(market: str, outcome: str) -> list[tuple[str, str]]:
+    """Kayıtlı seçimi (KOMBI 'KG Var + 2.5 Üst' / GOL 'Alt 4.5') bacaklara çevir."""
+    if market == "GOL":
+        return [("GOL", outcome)]
+    out = []
+    for part in outcome.split(" + "):
+        k, v = part.split(" ", 1)
+        if k in ("MS", "KG"):
+            out.append((k, v))
+        elif k == "ÇŞ":
+            out.append(("CS", v))
+        else:                      # '2.5 Üst'
+            out.append(("GOL", f"{v} {k}"))
+    return out
+
+
+def leg_hit(leg: tuple[str, str], h: int, a: int) -> bool:
+    k, v = leg
+    if k == "MS":
+        return v == ("1" if h > a else "X" if h == a else "2")
+    if k == "CS":
+        r = "1" if h > a else "X" if h == a else "2"
+        return r in {"1X": "1X", "12": "12", "X2": "X2"}[v]
+    if k == "KG":
+        return (h > 0 and a > 0) == (v == "Var")
+    side, line = v.split()
+    return (h + a > float(line)) == (side == "Üst")
+
+
+def _market_prob(fixture_id: str, legs: list[tuple[str, str]]) -> float | None:
+    """Nesine MS + 2.5 A/Ü oranlarından kurulan piyasa skor matrisinde bacakların birlikte tutma olasılığı."""
+    from src.models.odds_implied import market_matrix
+    o = pd.read_sql("""SELECT market, outcome, odds FROM odds_snapshots s WHERE fixture_id=:f AND market IN ('MS','O25')
+                       AND taken_at=(SELECT MAX(taken_at) FROM odds_snapshots WHERE fixture_id=s.fixture_id AND market=s.market)""",
+                    engine(), params={"f": fixture_id})
+    odds = {}
+    for r in o.itertuples():
+        odds.setdefault(r.market, {})[r.outcome] = float(r.odds)
+    ms = odds.get("MS", {})
+    if len(ms) == 2:   # çok düşük oran (≤1.01) bültende kaydedilmez: kalanı ~%6 marjla tamamla
+        miss = ({"1", "X", "2"} - set(ms)).pop()
+        ms[miss] = 1 / max(0.02, 1.06 - sum(1 / v for v in ms.values()))
+    if len(ms) < 3:
+        return None
+    mx = market_matrix(odds)
+    if mx is None:
+        return None
+    n = mx.shape[0]
+    return float(sum(mx[h, a] for h in range(n) for a in range(mx.shape[1]) if all(leg_hit(l, h, a) for l in legs)))
 
 
 def _split_teams(t: str) -> tuple[str, str] | None:
@@ -150,6 +243,20 @@ def match_fixture(match_text: str, date: str | None, after: str | None = None) -
 def _lookup(fixture_id: str, market: str, outcome: str) -> tuple[str, float | None, float | None]:
     """(kaynak, oran, model olasılığı)"""
     eng = engine()
+    if market in ("KOMBI", "GOL"):   # kombine/serbest çizgi: olasılık piyasa skor matrisinden; tek oran yalnız GOL'de
+        odds = None
+        if market == "GOL":
+            o = pd.read_sql("SELECT odds FROM odds_snapshots WHERE fixture_id=:f AND market='GOL' AND outcome=:o "
+                            "ORDER BY taken_at DESC LIMIT 1", eng, params={"f": fixture_id, "o": outcome})
+            odds = float(o["odds"].iloc[0]) if len(o) else None
+            side, line = outcome.split()
+            opp = pd.read_sql("SELECT odds FROM odds_snapshots WHERE fixture_id=:f AND market='GOL' AND outcome=:o "
+                              "ORDER BY taken_at DESC LIMIT 1", eng,
+                              params={"f": fixture_id, "o": f"{'Alt' if side == 'Üst' else 'Üst'} {line}"})
+            if odds and len(opp):   # iki taraf da varsa doğrudan marjsız olasılık
+                a, b = 1 / odds, 1 / float(opp["odds"].iloc[0])
+                return "M", odds, a / (a + b)
+        return "M", odds, _market_prob(fixture_id, _legs_from_outcome(market, outcome))
     if market in ("KORNER", "IYMS"):
         r = pd.read_sql("SELECT odds, prob FROM special_predictions WHERE fixture_id=:f AND kind=:k AND selection=:s",
                         eng, params={"f": fixture_id, "k": market, "s": outcome})
@@ -184,6 +291,8 @@ def _settle(fixture_id: str, market: str, outcome: str) -> int | None:
     if m["dd"].iloc[0] > 2:
         return None
     r = m.iloc[0]
+    if market in ("KOMBI", "GOL"):
+        return int(all(leg_hit(l, int(r.fthg), int(r.ftag)) for l in _legs_from_outcome(market, outcome)))
     if market in ("KORNER", "IYMS"):
         return sp_settle(outcome, market, r)
     mk = get_markets([market])
@@ -227,7 +336,8 @@ def sync() -> int:
                     continue
                 mt, market, outcome, com = inf
                 label = {"MS": "Maç Sonucu", "CS": "Çifte Şans", "KG": "Karşılıklı Gol", "O15": "1.5 Gol", "O25": "2.5 Gol",
-                         "O35": "3.5 Gol", "KORNER": "Korner", "IYMS": "İY/MS"}[market]
+                         "O35": "3.5 Gol", "KORNER": "Korner", "IYMS": "İY/MS", "GOL": "Gol Alt/Üst",
+                         "KOMBI": "Kombine"}[market]
                 items.append((f"{ts}|{ln.strip()}", ts, mt, None, label, outcome, com, market, outcome))
     n = 0
     for pid, ts, match_text, date, mlabel, sel, comment, market, outcome in items:

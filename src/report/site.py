@@ -259,7 +259,8 @@ def editor_html() -> str:
         val = r.model_prob * r.odds - 1 if pd.notna(r.model_prob) and pd.notna(r.odds) else None
         when = f"{E(pd.Timestamp(r.match_date).strftime('%d.%m') if r.match_date else '')} {E(r.time or '')}"
         rows.append([when, mt, E(r.market_label), f"<b>{E(r.outcome or r.selection)}</b>", _o(r.odds),
-                     _p(r.model_prob) if pd.notna(r.model_prob) else "—", _v(val), _mark(r.hit, _score(r)),
+                     (_p(r.model_prob) + (" <small class='muted'>(piyasa)</small>" if r.src == "M" else ""))
+                     if pd.notna(r.model_prob) else "—", _v(val), _mark(r.hit, _score(r)),
                      f"<small>{E(r.comment or '')}</small>"])
     return head + summ + _table(["Tarih", "Maç", "Bahis", "Seçim", "Oran", "Model", "Değer", "Sonuç", "Yorum"], rows)
 
