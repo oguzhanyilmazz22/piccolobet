@@ -256,17 +256,50 @@ def editor_html() -> str:
     exp = m["model_prob"].mean() if len(m) else None
     summ = (f"<div class='sum'><div>Editör (son 30 gün)<br><b>{int(done['hit'].sum())}/{len(done)}</b> tuttu"
             f"{' (' + _p(done['hit'].mean()) + ')' if len(done) else ''}</div>"
-            f"<div>Modelin bu seçimler için beklediği<br><b>{_p(exp) if exp is not None else '—'}</b></div></div>")
-    rows = []
-    for r in d.itertuples():
-        mt = f"<b>{E(r.home)} – {E(r.away)}</b><br><small>{E(r.league)}</small>" if r.home else f"<b>{E(r.match_text)}</b><br><small class='muted'>bültende eşleşmedi</small>"
-        val = r.model_prob * r.odds - 1 if pd.notna(r.model_prob) and pd.notna(r.odds) else None
-        when = f"{E(pd.Timestamp(r.match_date).strftime('%d.%m') if r.match_date else '')} {E(r.time or '')}"
-        rows.append([when, mt, E(r.market_label), f"<b>{E(r.outcome or r.selection)}</b>", _o(r.odds),
-                     (_p(r.model_prob) + (" <small class='muted'>(piyasa)</small>" if r.src == "M" else ""))
-                     if pd.notna(r.model_prob) else "—", _v(val), _mark(r.hit, _score(r)),
-                     f"<small>{E(r.comment or '')}</small>"])
-    return head + summ + _table(["Tarih", "Maç", "Bahis", "Seçim", "Oran", "Model", "Değer", "Sonuç", "Yorum"], rows)
+            f"<div>Bu seçimler için beklenen (model/piyasa)<br><b>{_p(exp) if exp is not None else '—'}</b></div></div>")
+    # her form gönderimi bir kupon: aynı gün gönderilenler Kupon 1, Kupon 2, ... (gönderim sırasına göre)
+    d = d.assign(_ts=pd.to_datetime(d["submitted"], dayfirst=True, errors="coerce"))
+    d["_day"] = d["_ts"].dt.normalize()
+    order = d.drop_duplicates("submitted").sort_values("_ts")
+    order["_no"] = order.groupby("_day").cumcount() + 1
+    no = dict(zip(order["submitted"], order["_no"]))
+    blocks, n_cp, n_cp_hit = [], 0, 0
+    for sub in order.sort_values("_ts", ascending=False)["submitted"]:
+        g = d[d["submitted"] == sub].sort_values(["match_date", "time"])
+        hits = g["hit"]
+        if (hits == 0).any():
+            st, n_cp = "<span class='neg'>✗ yattı</span>", n_cp + 1
+        elif hits.notna().all():
+            st, n_cp, n_cp_hit = "<span class='pos'>✓ tuttu</span>", n_cp + 1, n_cp_hit + 1
+        else:
+            st = "⏳ sürüyor"
+        tot_o = g["odds"].prod() if g["odds"].notna().all() else None
+        tot_p = g["model_prob"].prod() if g["model_prob"].notna().all() else None
+        ts = g["_ts"].iloc[0]
+        info = [f"{len(g)} maç"]
+        if len(g) > 1 and tot_o:
+            info.append(f"toplam oran <b>{tot_o:.2f}</b>")
+        if len(g) > 1 and tot_p:
+            info.append(f"hepsinin tutma olasılığı <b>{_p(tot_p)}</b>")
+        title = (f"<h4>📋 {ts.strftime('%d.%m') if pd.notna(ts) else ''} · Kupon {no[sub]} "
+                 f"<small class='muted'>({ts.strftime('%H:%M') if pd.notna(ts) else ''})</small> — {st}</h4>"
+                 f"<p class='muted' style='margin:0 0 6px'>{' · '.join(info)}</p>")
+        note = next((x for x in g["note"] if isinstance(x, str) and x), "")
+        if note:
+            title += f"<p style='margin:0 0 6px'><i>“{E(note)}”</i></p>"
+        rows = []
+        for r in g.itertuples():
+            mt = f"<b>{E(r.home)} – {E(r.away)}</b><br><small>{E(r.league)}</small>" if r.home else f"<b>{E(r.match_text)}</b><br><small class='muted'>bültende bulunamadı</small>"
+            val = r.model_prob * r.odds - 1 if pd.notna(r.model_prob) and pd.notna(r.odds) else None
+            when = f"{E(pd.Timestamp(r.match_date).strftime('%d.%m') if r.match_date else '')} {E(r.time or '')}"
+            rows.append([when, mt, E(r.market_label), f"<b>{E(r.outcome or r.selection)}</b>", _o(r.odds),
+                         (_p(r.model_prob) + (" <small class='muted'>(piyasa)</small>" if r.src == "M" else ""))
+                         if pd.notna(r.model_prob) else "—", _v(val), _mark(r.hit, _score(r)),
+                         f"<small>{E(r.comment or '')}</small>"])
+        blocks.append(title + _table(["Tarih", "Maç", "Bahis", "Seçim", "Oran", "Olasılık", "Değer", "Sonuç", "Yorum"], rows))
+    if n_cp:
+        summ = summ[:-len("</div>")] + f"<div>Kuponlar<br><b>{n_cp_hit}/{n_cp}</b> tuttu</div></div>"
+    return head + summ + "".join(blocks)
 
 
 def sportoto_html() -> str:

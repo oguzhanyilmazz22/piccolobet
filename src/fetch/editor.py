@@ -34,7 +34,7 @@ def _cfg():
 
 
 EXT_COLS = {"ext_id": "TEXT", "ext_league": "TEXT", "ext_home": "TEXT", "ext_away": "TEXT", "ext_time": "TEXT",
-            "res_h": "INTEGER", "res_a": "INTEGER", "res_hh": "INTEGER", "res_ha": "INTEGER"}
+            "res_h": "INTEGER", "res_a": "INTEGER", "res_hh": "INTEGER", "res_ha": "INTEGER", "note": "TEXT"}
 
 
 def _ensure():
@@ -452,10 +452,13 @@ def sync() -> int:
     cols = list(df.columns)   # Zaman damgası, Maç, Maç tarihi, Bahis türü, Seçim, Kısa yorum, [Toplu tahminler]
     bulk_col = next((i for i, c in enumerate(cols) if "toplu" in c.lower() or "tahminler" in c.lower()), None)
     items = []   # (pick_id, ts, maç, tarih, etiket, seçim_ham, yorum, market, outcome)
+    notes = {}   # form başına genel yorum (toplu girişte kuponun notu)
     for row in df.itertuples(index=False):
         ts = row[0]
         if not ts:
             continue
+        if bulk_col is not None and row[bulk_col] and len(row) > 5 and row[5]:
+            notes[ts] = row[5].strip()
         if len(row) > 4 and row[1] and row[4]:   # tekli giriş
             mlabel, sel = row[3], row[4]
             market = MARKET_MAP.get(mlabel.strip().lower().replace("i̇", "i"), MARKET_MAP.get(mlabel.strip().lower()))
@@ -517,6 +520,7 @@ def sync() -> int:
         row = {"p": pid, "ts": ts, "mt": match_text, "d": date or sub_day, "ml": mlabel, "s": sel, "c": comment, "f": fid,
                "m": market, "o": outcome, "src": src, "odds": odds, "prob": prob, "hit": hit}
         row.update({k: ext.get(k) for k in EXT_COLS})
+        row["note"] = notes.get(ts)
         cols = ", ".join(EXT_COLS)
         vals = ", ".join(":" + k for k in EXT_COLS)
         execute(f"""INSERT OR REPLACE INTO editor_picks (pick_id, submitted, match_text, match_date, market_label, selection,
