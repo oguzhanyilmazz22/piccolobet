@@ -60,6 +60,6 @@ uefa:                          # Şampiyonlar / Avrupa / Konferans Ligi — ligl
   elo_max_age_days: 150        # takımın Elo puanı bundan eskiyse maça tahmin yapılmaz
   ilk_sezon: 2011
 
-editor:                        # editör köşesi — Google Form yanıtları (kod sütunu hariç sayfa, Web'de yayınla -> CSV)
+editor:                        # editör köşesi — Google Form yanıtları (kod sütunu hariç kopya e-tablo -> CSV dışa aktarım)
   ad: "HamburgerBet/Beco Tahminleri"
-  csv_url: null                # e-tablo yayınlanınca buraya CSV bağlantısı yazılır
+  csv_url: "https://docs.google.com/spreadsheets/d/18XeFl5ZOfcT1YcMZSiR5m_g0Gul2tWFiGtiGiMfyd7U/export?format=csv&gid=0"   # kodsuz kopya e-tablo (IMPORTRANGE), bağlantıya sahip herkes görür
