@@ -247,6 +247,8 @@ def run(day: str | None = None):
         n = df["fixture_id"].nunique()
     from src import coupons
     step("Kuponlar", lambda: coupons.build(day))
+    from src.fetch import editor
+    step("Editör seçimleri", editor.sync)
     md, htm = daily_report.build(picks, n, list(dict.fromkeys(notes)), day)   # 7) + 8)
     daily_report.write(md, htm, day)
     from src.report import site
@@ -274,7 +276,9 @@ def refresh(day: str | None = None):
     from src.fetch.collect import settle_collect
     from src.fetch.results import settle_predictions
     from src.report import site
-    for name, fn in (("Geçmiş veri", update_history), ("Sonuçlar", settle_predictions), ("Veri toplama", settle_collect)):
+    from src.fetch import editor
+    for name, fn in (("Geçmiş veri", update_history), ("Sonuçlar", settle_predictions), ("Veri toplama", settle_collect),
+                     ("Editör seçimleri", editor.sync)):
         try:
             fn()
         except Exception as e:

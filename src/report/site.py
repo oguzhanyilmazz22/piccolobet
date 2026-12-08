@@ -238,6 +238,32 @@ def ticker_html(day: str) -> str:
             f"<span class='tk-sep'>│</span></span></div></div>")
 
 
+def editor_html() -> str:
+    """Editör köşesi: editörün seçimleri + aynı seçim için oran, model olasılığı, değer ve sonuç."""
+    from src.fetch.editor import _cfg, load
+    c = _cfg()
+    d = load(30)
+    head = (f"<p class='lead'><b>{E(c['name'])}</b> — editörün kendi seçimleri. Yanında aynı seçim için Nesine oranı, "
+            "modelimizin olasılığı ve değer (olasılık × oran − 1) gösterilir; maç bitince ✓/✗ işlenir.</p>")
+    if d.empty:
+        return head + "<p class='muted'>Henüz seçim girilmedi.</p>"
+    done = d[d["hit"].notna()]
+    m = done[done["model_prob"].notna()]
+    exp = m["model_prob"].mean() if len(m) else None
+    summ = (f"<div class='sum'><div>Editör (son 30 gün)<br><b>{int(done['hit'].sum())}/{len(done)}</b> tuttu"
+            f"{' (' + _p(done['hit'].mean()) + ')' if len(done) else ''}</div>"
+            f"<div>Modelin bu seçimler için beklediği<br><b>{_p(exp) if exp is not None else '—'}</b></div></div>")
+    rows = []
+    for r in d.itertuples():
+        mt = f"<b>{E(r.home)} – {E(r.away)}</b><br><small>{E(r.league)}</small>" if r.home else f"<b>{E(r.match_text)}</b><br><small class='muted'>bültende eşleşmedi</small>"
+        val = r.model_prob * r.odds - 1 if pd.notna(r.model_prob) and pd.notna(r.odds) else None
+        when = f"{E(pd.Timestamp(r.match_date).strftime('%d.%m') if r.match_date else '')} {E(r.time or '')}"
+        rows.append([when, mt, E(r.market_label), f"<b>{E(r.outcome or r.selection)}</b>", _o(r.odds),
+                     _p(r.model_prob) if pd.notna(r.model_prob) else "—", _v(val), _mark(r.hit, _score(r)),
+                     f"<small>{E(r.comment or '')}</small>"])
+    return head + summ + _table(["Tarih", "Maç", "Bahis", "Seçim", "Oran", "Model", "Değer", "Sonuç", "Yorum"], rows)
+
+
 def sportoto_html() -> str:
     """Güncel Spor Toto programı: bizim 1/0/2 olasılıklarımız, halkın oynama yüzdesi, tek ve çifte önerisi."""
     from src.fetch.sportoto import load_program
@@ -456,6 +482,7 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
     sections = [
         ("kupon", "🎟️ Kuponlar", coupons_html(day)),
         ("toto", "🎯 Spor Toto", sportoto_html()),
+        ("editor", "✍️ " + E((load_config().get("editor", {}) or {}).get("ad", "Editör")), editor_html()),
         ("banko", "✅ Banko", bk_lead + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], bk_rows)),
         ("guvenli", "🛡️ Güvenli Seçimler",
          "<p class='lead'>Riski en düşük, tutma olasılığı en yüksek seçimler (tüm bahis türleri + korner). "

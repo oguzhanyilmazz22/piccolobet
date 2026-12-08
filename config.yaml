@@ -59,3 +59,7 @@ kuponlar:                      # günün 4 kuponu
 uefa:                          # Şampiyonlar / Avrupa / Konferans Ligi — ligler arası Elo modeli
   elo_max_age_days: 150        # takımın Elo puanı bundan eskiyse maça tahmin yapılmaz
   ilk_sezon: 2011
+
+editor:                        # editör köşesi — Google Form yanıtları (kod sütunu hariç sayfa, Web'de yayınla -> CSV)
+  ad: "HamburgerBet/Beco Tahminleri"
+  csv_url: null                # e-tablo yayınlanınca buraya CSV bağlantısı yazılır
