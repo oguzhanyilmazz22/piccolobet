@@ -33,9 +33,17 @@ def _cfg():
     return {"name": c.get("ad", "Editör"), "url": c.get("csv_url")}
 
 
+EXT_COLS = {"ext_id": "TEXT", "ext_league": "TEXT", "ext_home": "TEXT", "ext_away": "TEXT", "ext_time": "TEXT",
+            "res_h": "INTEGER", "res_a": "INTEGER", "res_hh": "INTEGER", "res_ha": "INTEGER"}
+
+
 def _ensure():
     with engine().begin() as c:
         c.execute(text(SCHEMA))
+        have = {r[1] for r in c.execute(text("PRAGMA table_info(editor_picks)"))}
+        for col, typ in EXT_COLS.items():   # bizim liglerimiz dışındaki maçlar (Nesine bülteni/sonuçları)
+            if col not in have:
+                c.execute(text(f"ALTER TABLE editor_picks ADD COLUMN {col} {typ}"))
 
 
 def normalize_selection(market: str, sel: str) -> str | None:
@@ -175,15 +183,10 @@ def leg_hit(leg: tuple[str, str], h: int, a: int) -> bool:
     return (h + a > float(line)) == (side == "Üst")
 
 
-def _market_prob(fixture_id: str, legs: list[tuple[str, str]]) -> float | None:
+def _matrix_prob(odds: dict[str, dict[str, float]], legs: list[tuple[str, str]]) -> float | None:
     """Nesine MS + 2.5 A/Ü oranlarından kurulan piyasa skor matrisinde bacakların birlikte tutma olasılığı."""
     from src.models.odds_implied import market_matrix
-    o = pd.read_sql("""SELECT market, outcome, odds FROM odds_snapshots s WHERE fixture_id=:f AND market IN ('MS','O25')
-                       AND taken_at=(SELECT MAX(taken_at) FROM odds_snapshots WHERE fixture_id=s.fixture_id AND market=s.market)""",
-                    engine(), params={"f": fixture_id})
-    odds = {}
-    for r in o.itertuples():
-        odds.setdefault(r.market, {})[r.outcome] = float(r.odds)
+    odds = {k: dict(v) for k, v in odds.items() if k in ("MS", "O25")}
     ms = odds.get("MS", {})
     if len(ms) == 2:   # çok düşük oran (≤1.01) bültende kaydedilmez: kalanı ~%6 marjla tamamla
         miss = ({"1", "X", "2"} - set(ms)).pop()
@@ -193,8 +196,140 @@ def _market_prob(fixture_id: str, legs: list[tuple[str, str]]) -> float | None:
     mx = market_matrix(odds)
     if mx is None:
         return None
-    n = mx.shape[0]
-    return float(sum(mx[h, a] for h in range(n) for a in range(mx.shape[1]) if all(leg_hit(l, h, a) for l in legs)))
+    return float(sum(mx[h, a] for h in range(mx.shape[0]) for a in range(mx.shape[1]) if all(leg_hit(l, h, a) for l in legs)))
+
+
+def _snap_odds(fixture_id: str) -> dict[str, dict[str, float]]:
+    o = pd.read_sql("""SELECT market, outcome, odds FROM odds_snapshots s WHERE fixture_id=:f
+                       AND taken_at=(SELECT MAX(taken_at) FROM odds_snapshots WHERE fixture_id=s.fixture_id AND market=s.market)""",
+                    engine(), params={"f": fixture_id})
+    odds = {}
+    for r in o.itertuples():
+        odds.setdefault(r.market, {})[r.outcome] = float(r.odds)
+    return odds
+
+
+def _market_prob(fixture_id: str, legs: list[tuple[str, str]]) -> float | None:
+    return _matrix_prob(_snap_odds(fixture_id), legs)
+
+
+def odds_and_prob(odds: dict[str, dict[str, float]], market: str, outcome: str) -> tuple[float | None, float | None]:
+    """Yalnız Nesine oranlarıyla (modelimizin olmadığı maçlar): (seçimin oranı, marjsız piyasa olasılığı)."""
+    def devig(d, key):
+        if key not in d or len(d) < 2:
+            return None
+        return (1 / d[key]) / sum(1 / v for v in d.values())
+    if market in ("MS", "KG", "O15", "O25", "O35", "IYMS"):
+        d = odds.get(market, {})
+        p = devig(d, outcome)
+        if p is None and market != "IYMS":   # ör. MS 1 oranı 1.01 (bültende yok): matristen
+            p = _matrix_prob(odds, [_leg_of(market, outcome)])
+        return d.get(outcome), p
+    if market == "CS":
+        ms = odds.get("MS", {})
+        p = None
+        if len(ms) == 3:
+            tot = sum(1 / v for v in ms.values())
+            p = sum((1 / ms[c]) / tot for c in {"1X": "1X", "12": "12", "X2": "X2"}[outcome])
+        return odds.get("CS", {}).get(outcome), p
+    if market in ("GOL", "KORNER"):
+        d = odds.get("GOL" if market == "GOL" else "CRN", {})
+        side, line = outcome.split()
+        pair = {k: v for k, v in d.items() if k.endswith(" " + line)}
+        p = devig(pair, outcome)
+        if p is None and market == "GOL":
+            p = _matrix_prob(odds, [("GOL", outcome)])
+        return d.get(outcome), p
+    if market == "KOMBI":
+        return None, _matrix_prob(odds, _legs_from_outcome(market, outcome))
+    return None, None
+
+
+def _leg_of(market: str, outcome: str) -> tuple[str, str]:
+    if market in ("O15", "O25", "O35"):
+        return ("GOL", f"{outcome} {market[1]}.5")
+    return (market, outcome)
+
+
+def settle_score(market: str, outcome: str, h: int, a: int, hh: int | None = None, ha: int | None = None) -> int | None:
+    """Skordan tuttu/tutmadı (Nesine sonuçlu maçlar için). Korner gibi skorla çözülmeyenler None."""
+    if market in ("MS", "CS", "KG", "O15", "O25", "O35"):
+        return int(leg_hit(_leg_of(market, outcome), h, a))
+    if market in ("GOL", "KOMBI"):
+        return int(all(leg_hit(l, h, a) for l in _legs_from_outcome(market, outcome)))
+    if market == "IYMS" and hh is not None and ha is not None:
+        res = lambda x, y: "1" if x > y else "X" if x == y else "2"
+        return int(outcome == f"{res(hh, ha)}/{res(h, a)}")
+    return None
+
+
+# --- bizim liglerimizde olmayan maçlar: Nesine bülteni + Nesine sonuç servisi ---
+_BULLETIN: dict = {}
+_RESULTS: dict = {}
+RESULTS_URL = "https://ls.nesine.com/api/v2/LiveScore/GetUnliveMatches?sportType=1&date={d}"
+
+
+def _bulletin_events() -> list[dict]:
+    if "ev" not in _BULLETIN:
+        from src.fetch.fixtures import fetch_nesine
+        js = fetch_nesine() or {}
+        lnames = {l["LID"]: l["N"] for l in (js.get("sg") or {}).get("LA", [])}
+        evs = []
+        for e in (js.get("sg") or {}).get("EA", []):
+            if e.get("TYPE") == 1 and "HN" in e:
+                e = dict(e, _league=lnames.get(e.get("LC"), ""))
+                evs.append(e)
+        _BULLETIN["ev"] = evs
+    return _BULLETIN["ev"]
+
+
+def find_in_bulletin(match_text: str, date: str | None, after: str | None) -> dict | None:
+    """Editörün maçını Nesine bülteninin tamamında ara (tüm ligler). Bulursa maç bilgisi + oranlar."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from src.fetch.fixtures import event_odds
+    teams = _split_teams(match_text)
+    if not teams or not (date or after):
+        return None
+    tz = ZoneInfo(load_config()["timezone"])
+    lo = pd.Timestamp(date or after) - pd.Timedelta(days=1 if date else 0)
+    hi = pd.Timestamp(date or after) + pd.Timedelta(days=1 if date else 7)
+    h, a = norm(teams[0]), norm(teams[1])
+    best, best_s = None, 0.0
+    for e in _bulletin_events():
+        ko = datetime.fromtimestamp(e["ESD"] / 1000, tz)
+        if not (lo <= pd.Timestamp(ko.date()) <= hi):
+            continue
+        s = min(difflib.SequenceMatcher(None, h, norm(e["HN"])).ratio(), difflib.SequenceMatcher(None, a, norm(e["AN"])).ratio())
+        if s > best_s:
+            best, best_s, best_ko = e, s, ko
+    if best is None or best_s < 0.6:
+        return None
+    odds = {}
+    for mk, oc, od in event_odds(best):
+        odds.setdefault(mk, {})[oc] = od
+    return {"ext_id": str(best["C"]), "league": best["_league"], "home": best["HN"], "away": best["AN"],
+            "date": best_ko.strftime("%Y-%m-%d"), "time": best_ko.strftime("%H:%M"), "odds": odds}
+
+
+def nesine_result(ext_id: str, date: str) -> tuple[int, int, int | None, int | None] | None:
+    """Nesine canlı skor servisinden bitmiş maçın skoru: (MS ev, MS dep, İY ev, İY dep). Bitmediyse None."""
+    for d in (date, (pd.Timestamp(date) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")):
+        if d not in _RESULTS:
+            try:
+                r = requests.get(RESULTS_URL.format(d=d), timeout=30, headers={"User-Agent": "Mozilla/5.0 (futbol-ajan)"})
+                r.raise_for_status()
+                _RESULTS[d] = {str(m.get("C")): m for m in (r.json().get("d") or [])}
+            except Exception as ex:
+                log.warning("Nesine sonuçları alınamadı (%s): %s", d, ex)
+                _RESULTS[d] = {}
+        m = _RESULTS[d].get(str(ext_id))
+        if m and m.get("ST") == "MS":   # MS = normal süre bitti
+            es = {x.get("T"): (x.get("H"), x.get("A")) for x in m.get("ES") or []}
+            if 1 in es and es[1][0] is not None:
+                ht = es.get(2, (None, None))
+                return int(es[1][0]), int(es[1][1]), ht[0], ht[1]
+    return None
 
 
 def _split_teams(t: str) -> tuple[str, str] | None:
@@ -341,22 +476,52 @@ def sync() -> int:
                 items.append((f"{ts}|{ln.strip()}", ts, mt, None, label, outcome, com, market, outcome))
     n = 0
     for pid, ts, match_text, date, mlabel, sel, comment, market, outcome in items:
-        old = pd.read_sql("SELECT fixture_id, hit FROM editor_picks WHERE pick_id=:p", engine(), params={"p": pid})
-        if len(old) and pd.notna(old["hit"].iloc[0]):
+        old = pd.read_sql("SELECT * FROM editor_picks WHERE pick_id=:p", engine(), params={"p": pid})
+        o = old.iloc[0].to_dict() if len(old) else {}
+        if pd.notna(o.get("hit")):
             continue   # sonuçlanmış seçim değişmez
         sub_day = _parse_date(str(ts).split(" ")[0])
-        fid = old["fixture_id"].iloc[0] if len(old) and old["fixture_id"].iloc[0] else match_fixture(match_text, date, sub_day)
-        if fid and not date:
-            date = pd.read_sql("SELECT date FROM fixtures WHERE fixture_id=:f", engine(), params={"f": fid})["date"].iloc[0]
+        fid = o.get("fixture_id") or match_fixture(match_text, date, sub_day)
+        ext = {k: o.get(k) for k in EXT_COLS if pd.notna(o.get(k))}
         src = odds = prob = hit = None
-        if fid and market and outcome:
-            src, odds, prob = _lookup(fid, market, outcome)
-            hit = _settle(fid, market, outcome)
-        execute("""INSERT OR REPLACE INTO editor_picks (pick_id, submitted, match_text, match_date, market_label, selection,
-                   comment, fixture_id, market, outcome, src, odds, model_prob, hit) VALUES (:p,:ts,:mt,:d,:ml,:s,:c,:f,:m,:o,
-                   :src,:odds,:prob,:hit)""",
-                {"p": pid, "ts": ts, "mt": match_text, "d": date or sub_day, "ml": mlabel, "s": sel, "c": comment, "f": fid,
-                 "m": market, "o": outcome, "src": src, "odds": odds, "prob": prob, "hit": hit})
+        if fid:
+            fr = pd.read_sql("SELECT date, ext_id FROM fixtures WHERE fixture_id=:f", engine(), params={"f": fid})
+            date = date or (fr["date"].iloc[0] if len(fr) else None)
+            if market and outcome:
+                src, odds, prob = _lookup(fid, market, outcome)
+                hit = _settle(fid, market, outcome)
+                if hit is None and len(fr) and fr["ext_id"].iloc[0] and date:   # yedek: Nesine sonucu
+                    res = nesine_result(fr["ext_id"].iloc[0], date)
+                    if res:
+                        hit = settle_score(market, outcome, *res)
+                        ext.update(res_h=res[0], res_a=res[1], res_hh=res[2], res_ha=res[3])
+        else:
+            # bizim liglerimizde yok: Nesine bülteninin tamamında ara ve yine de ekle
+            if not ext.get("ext_id"):
+                b = find_in_bulletin(match_text, date, sub_day)
+                if b:
+                    ext = {"ext_id": b["ext_id"], "ext_league": b["league"], "ext_home": b["home"],
+                           "ext_away": b["away"], "ext_time": b["time"]}
+                    date = b["date"]
+                    if market and outcome:
+                        src = "M"
+                        odds, prob = odds_and_prob(b["odds"], market, outcome)
+            else:
+                date = date or o.get("match_date")
+                src, odds, prob = o.get("src"), o.get("odds"), o.get("model_prob")
+            if ext.get("ext_id") and market and outcome and date:
+                res = nesine_result(ext["ext_id"], date)
+                if res:
+                    ext.update(res_h=res[0], res_a=res[1], res_hh=res[2], res_ha=res[3])
+                    hit = settle_score(market, outcome, *res)
+        row = {"p": pid, "ts": ts, "mt": match_text, "d": date or sub_day, "ml": mlabel, "s": sel, "c": comment, "f": fid,
+               "m": market, "o": outcome, "src": src, "odds": odds, "prob": prob, "hit": hit}
+        row.update({k: ext.get(k) for k in EXT_COLS})
+        cols = ", ".join(EXT_COLS)
+        vals = ", ".join(":" + k for k in EXT_COLS)
+        execute(f"""INSERT OR REPLACE INTO editor_picks (pick_id, submitted, match_text, match_date, market_label, selection,
+                   comment, fixture_id, market, outcome, src, odds, model_prob, hit, {cols}) VALUES (:p,:ts,:mt,:d,:ml,:s,:c,:f,
+                   :m,:o,:src,:odds,:prob,:hit, {vals})""", row)
         n += 1
     log.info("Editör seçimleri güncellendi: %d", n)
     return n
@@ -365,6 +530,8 @@ def sync() -> int:
 def load(days: int = 30) -> pd.DataFrame:
     _ensure()
     cut = (pd.Timestamp.today().normalize() - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
-    return pd.read_sql("""SELECT e.*, f.time, f.home, f.away, f.league, f.fthg, f.ftag, f.status FROM editor_picks e
-                          LEFT JOIN fixtures f USING(fixture_id) WHERE COALESCE(e.match_date, '9999') >= :c
-                          ORDER BY e.match_date DESC, f.time""", engine(), params={"c": cut})
+    return pd.read_sql("""SELECT e.*, COALESCE(f.time, e.ext_time) AS time, COALESCE(f.home, e.ext_home) AS home,
+                          COALESCE(f.away, e.ext_away) AS away, COALESCE(f.league, e.ext_league) AS league,
+                          COALESCE(f.fthg, e.res_h) AS fthg, COALESCE(f.ftag, e.res_a) AS ftag, f.status
+                          FROM editor_picks e LEFT JOIN fixtures f USING(fixture_id) WHERE COALESCE(e.match_date, '9999') >= :c
+                          ORDER BY e.match_date DESC, time""", engine(), params={"c": cut})

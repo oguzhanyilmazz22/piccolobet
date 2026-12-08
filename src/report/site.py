@@ -244,7 +244,11 @@ def editor_html() -> str:
     c = _cfg()
     d = load(30)
     head = (f"<p class='lead'><b>{E(c['name'])}</b> — editörün kendi seçimleri. Yanında aynı seçim için Nesine oranı, "
-            "modelimizin olasılığı ve değer (olasılık × oran − 1) gösterilir; maç bitince ✓/✗ işlenir.</p>")
+            "modelimizin olasılığı ve değer (olasılık × oran − 1) gösterilir; maç bitince ✓/✗ işlenir. Bizim liglerimizde "
+            "olmayan maçlar da eklenir; onlarda olasılık Nesine oranlarından hesaplanır <small>(piyasa)</small>.</p>")
+    foto = (load_config().get("editor", {}) or {}).get("foto") or "img/editor.jpg"
+    if (SITE / foto).exists():   # editörün fotoğrafı (küçük, yuvarlak)
+        head = f"<div class='edhead'><img src='/{E(foto)}' alt='{E(c['name'])}'>{head}</div>"
     if d.empty:
         return head + "<p class='muted'>Henüz seçim girilmedi.</p>"
     done = d[d["hit"].notna()]
@@ -528,7 +532,7 @@ nav{{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px soli
 nav div{{max-width:1100px;margin:auto;padding:0 10px}}nav a{{display:inline-block;padding:11px 10px;color:var(--muted);text-decoration:none;font-weight:600;border-bottom:2px solid transparent}}
 nav a.on{{color:var(--acc);border-color:var(--acc)}}main{{max-width:1100px;margin:auto;padding:8px 12px 40px}}
 section{{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:14px 0;display:none}}section.on{{display:block}}
-h2{{margin:2px 0 6px;font-size:18px}}h4{{margin:16px 0 6px}}.lead{{color:var(--muted);margin:4px 0 12px;font-size:14px}}
+h2{{margin:2px 0 6px;font-size:18px}}h4{{margin:16px 0 6px}}.lead{{color:var(--muted);margin:4px 0 12px;font-size:14px}}.edhead{{display:flex;align-items:center;gap:12px}}.edhead img{{width:56px;height:56px;border-radius:50%;object-fit:cover;flex:none;border:2px solid var(--line, #ddd)}}
 .tw{{overflow-x:auto}}table{{border-collapse:collapse;width:100%;font-size:14px}}th{{text-align:left;color:var(--muted);font-weight:600;font-size:12px;border-bottom:1px solid var(--line);padding:6px 8px;white-space:nowrap}}
 td{{border-bottom:1px solid var(--line);padding:8px;vertical-align:middle}}td small{{color:var(--muted)}}
 .bar{{position:relative;width:110px;height:20px;background:var(--line);border-radius:5px;overflow:hidden}}.bar i{{position:absolute;inset:0 auto 0 0}}

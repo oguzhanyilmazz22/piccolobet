@@ -42,3 +42,35 @@ def test_infer_line_kombine_ve_serbest_cizgi():
     assert legs == [("MS", "1"), ("GOL", "Üst 2.5")]
     assert all(leg_hit(l, 3, 0) for l in legs) and not all(leg_hit(l, 2, 0) for l in legs)
     assert leg_hit(("GOL", "Alt 4.5"), 2, 2) and not leg_hit(("GOL", "Alt 4.5"), 3, 2)
+
+
+def test_dis_mac_oran_olasilik_ve_sonuc():
+    from src.fetch.editor import odds_and_prob, settle_score
+    odds = {"MS": {"1": 1.80, "X": 3.60, "2": 4.50}, "O25": {"Üst": 1.70, "Alt": 2.10},
+            "KG": {"Var": 1.75, "Yok": 2.00}, "GOL": {"Alt 4.5": 1.14, "Üst 4.5": 3.07}}
+    o, p = odds_and_prob(odds, "KG", "Var")
+    assert o == 1.75 and abs(p - (1 / 1.75) / (1 / 1.75 + 1 / 2.0)) < 1e-9
+    o, p = odds_and_prob(odds, "GOL", "Alt 4.5")
+    assert o == 1.14 and 0.72 < p < 0.74
+    o, p = odds_and_prob(odds, "CS", "1X")
+    assert o is None and 0.7 < p < 0.8
+    o, p = odds_and_prob(odds, "KOMBI", "MS 1 + 2.5 Üst")
+    assert o is None and 0.2 < p < 0.5
+    assert settle_score("MS", "1", 2, 1) == 1 and settle_score("O25", "Üst", 1, 1) == 0
+    assert settle_score("KOMBI", "KG Var + 2.5 Üst", 2, 1) == 1
+    assert settle_score("IYMS", "X/1", 2, 1, 0, 0) == 1 and settle_score("IYMS", "X/1", 2, 1) is None
+    assert settle_score("KORNER", "Üst 9.5", 2, 1) is None
+
+
+def test_nesine_result(monkeypatch):
+    from src.fetch import editor
+    class R:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"d": [{"C": 123, "ST": "MS", "ES": [{"T": 1, "H": 3, "A": 1}, {"T": 2, "H": 1, "A": 1}]},
+                          {"C": 456, "ST": "2Y", "ES": [{"T": 1, "H": 0, "A": 0}]}]}
+    monkeypatch.setattr(editor.requests, "get", lambda *a, **k: R())
+    editor._RESULTS.clear()
+    assert editor.nesine_result("123", "2026-12-07") == (3, 1, 1, 1)
+    assert editor.nesine_result("456", "2026-12-07") is None   # bitmedi
+    editor._RESULTS.clear()

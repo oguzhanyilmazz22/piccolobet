@@ -116,45 +116,42 @@ def parse_bulletin(js: dict, day: str | None = None) -> tuple[pd.DataFrame, pd.D
         fx.append({"fixture_id": fid, "source": "nesine", "ext_id": str(e["C"]), "league": league, "date": d,
                    "time": ko.strftime("%H:%M"), "kickoff_utc": datetime.utcfromtimestamp(e["ESD"] / 1000).isoformat(),
                    "home": e["HN"], "away": e["AN"], "home_fd": home, "away_fd": away, "status": "NS"})
-        for m in e.get("MA", []):
-            if m.get("MTID") == 5:     # İY/MS, standart sıra (bültenle doğrulandı)
-                for o in m.get("OCA", []):
-                    n = o.get("N", 0)
-                    if 1 <= n <= 9 and o.get("O") and float(o["O"]) > 1.01:
-                        od.append({"fixture_id": fid, "taken_at": now, "source": "nesine", "market": "IYMS",
-                                   "outcome": HTFT_ORDER[n - 1], "odds": float(o["O"])})
-                continue
-            if m.get("MTID") == 801:   # hangi yarıda KG: N3 = her iki yarıda KG Var (bültenle doğrulandı)
-                for o in m.get("OCA", []):
-                    if o.get("N") == 3 and o.get("O") and float(o["O"]) > 1.01:
-                        od.append({"fixture_id": fid, "taken_at": now, "source": "nesine", "market": "IKIYARI",
-                                   "outcome": "Var", "odds": float(o["O"])})
-                continue
-            if m.get("MTID") == 777:
-                for o in m.get("OCA", []):
-                    n = o.get("N", 0)
-                    if 1 <= n <= len(SCORE_ORDER) and o.get("O") and float(o["O"]) > 1.01:
-                        a, b = SCORE_ORDER[n - 1]
-                        od.append({"fixture_id": fid, "taken_at": now, "source": "nesine", "market": "SKOR",
-                                   "outcome": f"{a}-{b}", "odds": float(o["O"])})
-                continue
-            sp = SPECIAL_MTIDS.get(m.get("MTID"))
-            if sp:
-                for o in m.get("OCA", []):
-                    side = {1: "Alt", 2: "Üst"}.get(o.get("N"))
-                    if side and o.get("O") and float(o["O"]) > 1.01:
-                        od.append({"fixture_id": fid, "taken_at": now, "source": "nesine", "market": sp,
-                                   "outcome": f"{side} {float(m.get('SOV', 0)):.1f}", "odds": float(o["O"])})
-                continue
-            mk = by_mtid.get(m.get("MTID"))
-            if mk is None:
-                continue
+        for mk_code, oc, odd in event_odds(e, by_mtid):
+            od.append({"fixture_id": fid, "taken_at": now, "source": "nesine", "market": mk_code,
+                       "outcome": oc, "odds": odd})
+    return pd.DataFrame(fx), pd.DataFrame(od)
+
+
+def event_odds(e: dict, by_mtid: dict | None = None) -> list[tuple[str, str, float]]:
+    """Bültendeki tek maçın oranları: [(market kodu, seçenek, oran), ...]."""
+    if by_mtid is None:
+        by_mtid = {m.nesine_mtid: m for m in get_markets(load_config()["markets"]) if m.nesine_mtid}
+    out = []
+    ok = lambda o: o.get("O") and float(o["O"]) > 1.01
+    for m in e.get("MA", []):
+        mtid = m.get("MTID")
+        if mtid == 5:     # İY/MS, standart sıra (bültenle doğrulandı)
+            out += [("IYMS", HTFT_ORDER[o["N"] - 1], float(o["O"])) for o in m.get("OCA", []) if 1 <= o.get("N", 0) <= 9 and ok(o)]
+        elif mtid == 801:   # hangi yarıda KG: N3 = her iki yarıda KG Var (bültenle doğrulandı)
+            out += [("IKIYARI", "Var", float(o["O"])) for o in m.get("OCA", []) if o.get("N") == 3 and ok(o)]
+        elif mtid == 777:
+            for o in m.get("OCA", []):
+                n = o.get("N", 0)
+                if 1 <= n <= len(SCORE_ORDER) and ok(o):
+                    a, b = SCORE_ORDER[n - 1]
+                    out.append(("SKOR", f"{a}-{b}", float(o["O"])))
+        elif mtid in SPECIAL_MTIDS:
+            for o in m.get("OCA", []):
+                side = {1: "Alt", 2: "Üst"}.get(o.get("N"))
+                if side and ok(o):
+                    out.append((SPECIAL_MTIDS[mtid], f"{side} {float(m.get('SOV', 0)):.1f}", float(o["O"])))
+        elif mtid in by_mtid:
+            mk = by_mtid[mtid]
             for o in m.get("OCA", []):
                 oc = mk.nesine_outcomes.get(o.get("N"))
-                if oc and o.get("O") and float(o["O"]) > 1.01:
-                    od.append({"fixture_id": fid, "taken_at": now, "source": "nesine", "market": mk.code,
-                               "outcome": oc, "odds": float(o["O"])})
-    return pd.DataFrame(fx), pd.DataFrame(od)
+                if oc and ok(o):
+                    out.append((mk.code, oc, float(o["O"])))
+    return out
 
 
 def save(fx: pd.DataFrame, od: pd.DataFrame):
